@@ -14,10 +14,10 @@
 </head>
 <body>
   <main class="screen">
-    <header class="topbar"><div><div class="eyebrow" id="today-label"></div><h1>Мой помощник</h1></div><button class="notify" id="notify-btn" aria-label="Уведомления" title="Уведомления">♧</button></header>
+    <header class="topbar"><div><div class="eyebrow" id="today-label"></div><h1>Мой помощник</h1></div><button class="notify" id="notify-btn" type="button" role="switch" aria-checked="false" aria-label="Напоминания выключены" title="Напоминания"><img src="toggle.png" alt=""></button></header>
     <section class="schedule"><div class="section-head"><h2>Мои задачи</h2><span id="count" class="count"></span></div><div id="tasks" class="tasks"></div></section>
     <div class="voice-hint" id="voice-hint">Нажмите и удерживайте микрофон, чтобы сказать задачу</div>
-    <button id="voice-btn" class="voice-btn" aria-label="Удерживайте, чтобы сказать задачу"><span class="mic-glyph">🎙</span><span class="voice-ripple"></span></button>
+    <button id="voice-btn" class="voice-btn" aria-label="Удерживайте, чтобы сказать задачу"><img class="mic-image" src="mic-icon.png" alt=""><span class="voice-ripple"></span></button>
   </main>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
   <script src="app.js"></script>
