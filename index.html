@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f6f7fb">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Мой помощник">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+  <title>Мой помощник</title>
+</head>
+<body>
+  <main class="app">
+    <header><div><p class="eyebrow" id="today-label"></p><h1>Мой помощник</h1></div><button class="icon-btn" id="notify-btn" aria-label="Включить уведомления" title="Уведомления">♧</button></header>
+    <section class="composer card">
+      <label for="task-input">Что нужно сделать?</label>
+      <div class="input-row"><input id="task-input" placeholder="Напомни позвонить маме завтра в 15:00" autocomplete="off"><button id="voice-btn" class="voice-btn" aria-label="Сказать задачу голосом" title="Сказать задачу голосом">🎙️</button><button id="add-btn" class="primary">Добавить</button></div>
+      <p class="hint">Напишите задачу и время — например: «Купить продукты сегодня в 18:30»</p>
+      <details><summary>Указать время вручную</summary><div class="manual"><input id="manual-title" placeholder="Название задачи"><input id="manual-time" type="datetime-local"><button id="manual-add" class="secondary">Добавить задачу</button></div></details>
+    </section>
+    <section class="schedule"><div class="section-head"><h2>Расписание</h2><span id="count" class="count"></span></div><div id="tasks" class="tasks"></div></section>
+    <p class="privacy">Задачи хранятся только на этом устройстве.</p>
+  </main>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
