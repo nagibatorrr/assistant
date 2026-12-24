@@ -12,12 +12,12 @@ function parseTask(text){
  const amount=v=>/^\d+$/.test(v)?Number(v):numbers[v]||0;
  const units='секунд(?:у|ы|а)?|сек\.?|минут(?:у|ы|а)?|мин\.?|час(?:а|ов)?|ч\.?|день|дня|дней';
  const amountPattern='(?:\\d+|один|одна|одну|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять)';
- const secondsRel=s.match(/\bчерез\s+(\d+|один|одна|одну|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять)\s*секунд(?:у|ы|а)?\b/i);
+ const secondsRel=s.match(/(?:^|\s)через\s+(\d+|один|одна|одну|два|две|три|четыре|пять|шесть|семь|восемь|девять|десять)\s*секунд(?:у|ы|а)?(?=\s|$)/i);
  if(secondsRel){const n=amount(secondsRel[1]);if(n>0){date=new Date(now.getTime()+n*1000);relative=true;s=s.replace(secondsRel[0],' ')}}
- const rel=relative?null:s.match(new RegExp('\\bчерез\\s+(полминуты|полчаса|полтора\\s+часа|(?:(?:'+amountPattern+')\\s*)?(?:'+units+')(?:\\s+и?\\s*(?:(?:'+amountPattern+')\\s*)?(?:'+units+'))?)','i'));
+ const rel=relative?null:s.match(new RegExp('(?:^|\\s)через\\s+(полминуты|полчаса|полтора\\s+часа|(?:(?:'+amountPattern+')\\s*)?(?:'+units+')(?:\\s+и?\\s*(?:(?:'+amountPattern+')\\s*)?(?:'+units+'))?)','i'));
  if(rel){let total=0;const phrase=rel[1].toLowerCase();if(phrase==='полминуты')total=.5;else if(phrase==='полчаса')total=30;else if(phrase.startsWith('полтора'))total=90;else{const piecePattern=new RegExp('(?:(\\d+|[а-яё]+)\\s*)?('+units+')','gi'),pieces=[...phrase.matchAll(piecePattern)];for(const piece of pieces){const n=piece[1]?amount(piece[1]):1,u=piece[2].toLowerCase();total+=n*(/^сек/.test(u)?1/60:/^мин/.test(u)?1:/^(?:день|дня|дней)$/.test(u)?1440:60)}}if(total>0){date=new Date(now.getTime()+total*60000);relative=true;s=s.replace(rel[0],' ')}}
  if(!relative){const tm=s.match(/(?:в\s*)?(\d{1,2})[:.](\d{2})/);if(tm){date.setHours(+tm[1],+tm[2],0,0);time=tm[0];s=s.replace(tm[0],' ')}else{const hr=s.match(/\bв\s+(\d{1,2})\s*(?:час(?:а|ов)?|ч\.?)(?!\w)/i);if(hr){date.setHours(+hr[1],0,0,0);time=hr[0];s=s.replace(hr[0],' ')}}
-  if(/\bпослезавтра\b/i.test(s)){date.setDate(date.getDate()+2);s=s.replace(/\bпослезавтра\b/i,' ')}else if(/\bзавтра\b/i.test(s)){date.setDate(date.getDate()+1);s=s.replace(/\bзавтра\b/i,' ')}else if(/\bсегодня\b/i.test(s))s=s.replace(/\bсегодня\b/i,' ')}
+  if(/(?:^|\s)послезавтра(?=\s|$)/i.test(s)){date.setDate(date.getDate()+2);s=s.replace(/(?:^|\s)послезавтра(?=\s|$)/i,' ')}else if(/(?:^|\s)завтра(?=\s|$)/i.test(s)){date.setDate(date.getDate()+1);s=s.replace(/(?:^|\s)завтра(?=\s|$)/i,' ')}else if(/(?:^|\s)сегодня(?=\s|$)/i.test(s))s=s.replace(/(?:^|\s)сегодня(?=\s|$)/i,' ')}
  if(!relative&&!time)return {error:'Укажите время, например «в 15:00» или «через час».'};if(date<=now)return {error:'Это время уже прошло. Укажите будущее время.'};s=s.replace(/^\s*(напомни(?:ть)?|пожалуйста|мне)\s*/i,'').replace(/\s+/g,' ').trim();return {title:s||'Напоминание',at:date.toISOString()}
 }
 function conflicts(candidate,skip){const start=new Date(candidate.at).getTime(),end=start+30*60000;return tasks.filter(t=>t.id!==skip&&!t.done).filter(t=>{const a=new Date(t.at).getTime();return start<a+30*60000&&a<end})}
