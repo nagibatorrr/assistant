@@ -41,7 +41,7 @@ function startListening(){
   recognition=current;
   current.lang='ru-RU';current.continuous=false;current.interimResults=false;current.maxAlternatives=1;
   current.onstart=()=>{if(recognition!==current||voiceStopping)return;voiceButton.classList.add('listening');if(voiceHint)voiceHint.textContent='Слушаю… нажмите микрофон ещё раз, чтобы закончить'};
-  current.onresult=e=>{if(recognition!==current||voiceHandled)return;const result=e.results&&e.results[e.results.length-1];const spoken=result&&result[0]?result[0].transcript:'';if(spoken){voiceHandled=true;finishVoice(spoken)}};
+  current.onresult=e=>{if(recognition!==current||voiceHandled)return;const result=e.results&&e.results[0];const spoken=result&&result[0]?result[0].transcript:'';if(spoken){voiceHandled=true;if(taskInput)taskInput.value=spoken;finishVoice(spoken)}};
   current.onerror=e=>{if(recognition!==current)return;if(e.error==='not-allowed')show('Разрешите доступ к микрофону в настройках iPhone.');else if(e.error==='network')show('Сбой соединения при распознавании. Попробуйте ещё раз.');else if(e.error!=='aborted'&&e.error!=='no-speech')show('Не удалось распознать речь. Попробуйте ещё раз.')};
   current.onend=()=>{if(recognition!==current)return;clearTimeout(voiceStopTimer);recognition=null;voiceStopping=false;voiceButton.classList.remove('listening');if(!voiceHandled&&voiceHint)voiceHint.textContent='Речь не распознана — нажмите микрофон и попробуйте ещё раз'};
   try{current.start()}catch{recognition=null;resetVoiceButton();show('Не удалось включить микрофон.')}
