@@ -33,7 +33,7 @@ const voiceButton=$('#voice-btn');
 function handleVoiceText(spoken){const text=(spoken||'').trim();if(!text)return;const p=parseTask(text);if(p.error){show(`Не удалось создать задачу: «${text}». ${p.error}`)}else{addTask(p.title,p.at);if(voiceHint)voiceHint.textContent='Добавлено: '+p.title;}}
 function startListening(){if(recognition)return;if(!SpeechRecognition){show('Распознавание речи недоступно. Воспользуйтесь микрофоном на клавиатуре.');return}voiceHandled=false;recognition=new SpeechRecognition();recognition.lang='ru-RU';recognition.interimResults=false;recognition.maxAlternatives=1;recognition.onstart=()=>{voiceButton.classList.add('listening');if(voiceHint)voiceHint.textContent='Слушаю…';};recognition.onresult=e=>{if(voiceHandled)return;const res=e.results[e.results.length-1];if(!res.isFinal)return;voiceHandled=true;handleVoiceText(res[0].transcript)};recognition.onerror=e=>{if(e.error==='aborted'||e.error==='no-speech'){}else if(e.error==='not-allowed'){show('Разрешите доступ к микрофону в настройках iPhone.')}else if(e.error==='network'){show('Сбой соединения при распознавании. Попробуйте ещё раз.')}else{show('Не удалось распознать речь. Попробуйте ещё раз.')}};recognition.onend=()=>{voiceButton.classList.remove('listening');if(voiceHint&&voiceHint.textContent==='Слушаю…')voiceHint.textContent='Введите задачу и нажмите «Готово» или удерживайте микрофон';recognition=null};try{recognition.start()}catch{recognition=null;voiceButton.classList.remove('listening');show('Не удалось включить микрофон.')}}
 function stopListening(){if(recognition)try{recognition.stop()}catch{}}
-if(voiceButton){voiceButton.addEventListener('pointerdown',e=>{e.preventDefault();try{voiceButton.setPointerCapture(e.pointerId)}catch{}startListening()});voiceButton.addEventListener('pointerup',e=>{e.preventDefault();stopListening()});voiceButton.addEventListener('pointercancel',stopListening);voiceButton.addEventListener('contextmenu',e=>e.preventDefault());}
+if(voiceButton){voiceButton.addEventListener('click',()=>{if(recognition){stopListening()}else{startListening()}});voiceButton.addEventListener('contextmenu',e=>e.preventDefault());}
 const notifyButton=$('#notify-btn'),REMINDER_KEY='my-assistant-reminders-enabled';let remindersEnabled=localStorage.getItem(REMINDER_KEY)!=='false';
 function paintReminderSwitch(){notifyButton.setAttribute('aria-checked',String(remindersEnabled));notifyButton.setAttribute('aria-label',remindersEnabled?'Напоминания включены':'Напоминания выключены')}
 paintReminderSwitch();
@@ -52,7 +52,7 @@ notifyButton.onclick=async()=>{
   if(remindersEnabled){
     const pushAllowed=(oneSignal&&oneSignal.Notifications.permission)||('Notification'in window&&Notification.permission==='granted');
     if(!hasPushEndpoint())show('Напоминания включены в приложении. Для push при заблокированном телефоне впишите адрес сервера в push-config.js.',6500);
-    else if(pushAllowed)show('Напоминания включены. Push придут, даже если телефон заблокирован.',4500);
+    else if(pushAllowed){show('Напоминания включены. Проверяю push…',3000);setTimeout(reportPushStatus,1500)}
     else show('Напоминания включены в приложении. Разрешите уведомления, чтобы получать push на заблокированный экран.',6500);
     syncPendingPushes();
   }else{
@@ -70,7 +70,7 @@ const PUSH_USER_KEY='my-assistant-push-user';
 let pushUserId=localStorage.getItem(PUSH_USER_KEY);
 if(!pushUserId){pushUserId='assistant-'+(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));localStorage.setItem(PUSH_USER_KEY,pushUserId)}
 const pushConfig=window.ASSISTANT_PUSH||{};
-let oneSignal=null,oneSignalReady=false;
+let oneSignal=null,oneSignalReady=false,oneSignalError='';
 function hasPushEndpoint(){return /^https:\/\//.test(pushConfig.endpoint||'')}
 async function cancelPush(task){
   const id=task.pushId;
@@ -105,6 +105,17 @@ async function syncPendingPushes(){
   if(failed)show('Push не запланирован для '+failed+' задач: '+lastError,7000);
   else if(scheduled)show('Push-напоминания запланированы: '+scheduled+'.',4500);
 }
+function reportPushStatus(){
+  if(oneSignalError){show('Push-сервис не подключился: '+oneSignalError,7000);return}
+  if(!oneSignal){show('Push-сервис ещё загружается. Подождите пару секунд и включите снова.',6000);return}
+  let subId='';
+  try{subId=(oneSignal.User&&oneSignal.User.PushSubscription)?(oneSignal.User.PushSubscription.id||''):''}catch{}
+  let perm=false;
+  try{perm=!!(oneSignal.Notifications&&oneSignal.Notifications.permission)}catch{}
+  if(subId)show('Push подключены: устройство подписано.',5000);
+  else if(perm)show('Разрешение есть, но подписка не создана. Убедитесь, что приложение открыто с иконки «Домой» (нужен iOS 16.4+).',7000);
+  else show('Разрешение на уведомления не получено. Разрешите их в настройках iPhone и включите снова.',7000);
+}
 if(pushConfig.appId){
   window.OneSignalDeferred=window.OneSignalDeferred||[];
   window.OneSignalDeferred.push(async OneSignal=>{
@@ -114,6 +125,6 @@ if(pushConfig.appId){
       oneSignal=OneSignal;
       oneSignalReady=true;
       if(remindersEnabled)syncPendingPushes();
-    }catch(e){console.warn('OneSignal init:',e)}
+    }catch(e){console.warn('OneSignal init:',e);oneSignalError=e&&e.message?e.message:String(e)}
   });
 }
