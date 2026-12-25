@@ -21,8 +21,8 @@ function parseTask(text){
  if(!relative&&!time)return {error:'Укажите время, например «в 15:00» или «через час».'};if(date<=now)return {error:'Это время уже прошло. Укажите будущее время.'};s=s.replace(/^\s*(напомни(?:ть)?|пожалуйста|мне)\s*/i,'').replace(/\s+/g,' ').trim();return {title:s||'Напоминание',at:date.toISOString()}
 }
 function conflicts(candidate,skip){const start=new Date(candidate.at).getTime(),end=start+30*60000;return tasks.filter(t=>t.id!==skip&&!t.done).filter(t=>{const a=new Date(t.at).getTime();return start<a+30*60000&&a<end})}
-function addTask(title,at){const item={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),title,at,done:false};const overlaps=conflicts(item);tasks.push(item);tasks.sort((a,b)=>new Date(a.at)-new Date(b.at));save();if(overlaps.length)show('Задача добавлена. Внимание: это время пересекается с «'+overlaps[0].title+'».');else show('Задача добавлена.');}
-function render(){const box=$('#tasks');const upcoming=tasks.filter(t=>!t.done),finished=tasks.filter(t=>t.done);$('#count').textContent=upcoming.length?`${upcoming.length} ${plural(upcoming.length,['задача','задачи','задач'])}`:'';if(!tasks.length){box.innerHTML='<div class="empty">Пока задач нет.<br>Удерживайте микрофон внизу и скажите первую задачу.</div>';return}const ordered=[...upcoming,...finished];box.innerHTML='';let prev='';for(const t of ordered){const d=new Date(t.at),group=dayLabel(d);if(group!==prev){const head=document.createElement('div');head.className='task-group';head.textContent=group;box.append(head);prev=group}const conflictsHere=t.done?[]:conflicts(t,t.id);if(conflictsHere.length){const warning=document.createElement('div');warning.className='conflict';warning.textContent=`Пересечение по времени: «${t.title}» совпадает с «${conflictsHere[0].title}».`;box.append(warning)}const row=document.createElement('article');row.className='task'+(t.done?' done':'');row.innerHTML=`<div class="task-time">${timeLabel(d)}</div><div class="task-main"><div class="task-title"></div><div class="task-date">${dateLabel(d)}</div></div><div class="task-actions"><button class="small-btn toggle" title="${t.done?'Вернуть':'Выполнено'}">${t.done?'↶':'✓'}</button><button class="small-btn delete" title="Удалить">×</button></div>`;row.querySelector('.task-title').textContent=t.title;row.querySelector('.toggle').onclick=()=>{t.done=!t.done;save()};row.querySelector('.delete').onclick=()=>{tasks=tasks.filter(x=>x.id!==t.id);save()};box.append(row)}}
+function addTask(title,at){const item={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),title,at,done:false};const overlaps=conflicts(item);tasks.push(item);tasks.sort((a,b)=>new Date(a.at)-new Date(b.at));save();if(overlaps.length)show('Задача добавлена. Внимание: это время пересекается с «'+overlaps[0].title+'».');else show('Задача добавлена.');if(remindersEnabled&&new Date(item.at).getTime()>Date.now()+2000){if(!hasPushEndpoint())show('Задача добавлена. Push не настроен: укажите адрес сервера в push-config.js.',6000);else if(oneSignalReady)schedulePush(item).then(r=>{if(r.ok){save();show('Push-напоминание запланировано.',4000)}else if(r.error)show('Задача добавлена, но push не запланирован: '+r.error,6500)})}}
+function render(){const box=$('#tasks');const upcoming=tasks.filter(t=>!t.done),finished=tasks.filter(t=>t.done);$('#count').textContent=upcoming.length?`${upcoming.length} ${plural(upcoming.length,['задача','задачи','задач'])}`:'';if(!tasks.length){box.innerHTML='<div class="empty">Пока задач нет.<br>Удерживайте микрофон внизу и скажите первую задачу.</div>';return}const ordered=[...upcoming,...finished];box.innerHTML='';let prev='';for(const t of ordered){const d=new Date(t.at),group=dayLabel(d);if(group!==prev){const head=document.createElement('div');head.className='task-group';head.textContent=group;box.append(head);prev=group}const conflictsHere=t.done?[]:conflicts(t,t.id);if(conflictsHere.length){const warning=document.createElement('div');warning.className='conflict';warning.textContent=`Пересечение по времени: «${t.title}» совпадает с «${conflictsHere[0].title}».`;box.append(warning)}const row=document.createElement('article');row.className='task'+(t.done?' done':'');row.innerHTML=`<div class="task-time">${timeLabel(d)}</div><div class="task-main"><div class="task-title"></div><div class="task-date">${dateLabel(d)}</div></div><div class="task-actions"><button class="small-btn toggle" title="${t.done?'Вернуть':'Выполнено'}">${t.done?'↶':'✓'}</button><button class="small-btn delete" title="Удалить">×</button></div>`;row.querySelector('.task-title').textContent=t.title;row.querySelector('.toggle').onclick=()=>{if(t.done){t.done=false;t.notified=false;save();if(remindersEnabled&&new Date(t.at).getTime()>Date.now())schedulePush(t).then(r=>{if(r.ok)save()})}else{t.done=true;if(t.pushId)cancelPush(t);save()}};row.querySelector('.delete').onclick=()=>{if(t.pushId)cancelPush(t);tasks=tasks.filter(x=>x.id!==t.id);save()};box.append(row)}}
 function plural(n,w){const x=n%10,y=n%100;return w[(x===1&&y!==11)?0:(x>=2&&x<=4&&(y<12||y>14))?1:2]}
 function show(msg,duration=3600){const el=$('#toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),duration)}
 const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;let recognition=null,voiceHandled=false,finalTranscript='';
@@ -34,7 +34,84 @@ voiceButton.addEventListener('pointerdown',e=>{e.preventDefault();try{voiceButto
 voiceButton.addEventListener('keydown',e=>{if((e.key===' '||e.key==='Enter')&&!e.repeat){e.preventDefault();startListening()}});voiceButton.addEventListener('keyup',e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();stopListening()}});
 const notifyButton=$('#notify-btn'),REMINDER_KEY='my-assistant-reminders-enabled';let remindersEnabled=localStorage.getItem(REMINDER_KEY)!=='false';
 function paintReminderSwitch(){notifyButton.setAttribute('aria-checked',String(remindersEnabled));notifyButton.setAttribute('aria-label',remindersEnabled?'Напоминания включены':'Напоминания выключены')}
-paintReminderSwitch();notifyButton.onclick=async()=>{const turnOn=!remindersEnabled;if(turnOn&&'Notification'in window&&Notification.permission==='default'){try{await Notification.requestPermission()}catch{}}remindersEnabled=turnOn;localStorage.setItem(REMINDER_KEY,String(remindersEnabled));paintReminderSwitch();show(remindersEnabled?('Notification'in window&&Notification.permission==='granted'?'Напоминания включены':'Напоминания включены в приложении. Для системных уведомлений установите его на экран Домой и разрешите уведомления.'):'Напоминания выключены.')};
+paintReminderSwitch();
+notifyButton.onclick=async()=>{
+  const turnOn=!remindersEnabled;
+  if(turnOn){
+    if(oneSignalReady&&oneSignal){
+      try{await oneSignal.Notifications.requestPermission()}catch{}
+    }else if('Notification'in window&&Notification.permission==='default'){
+      try{await Notification.requestPermission()}catch{}
+    }
+  }
+  remindersEnabled=turnOn;
+  localStorage.setItem(REMINDER_KEY,String(remindersEnabled));
+  paintReminderSwitch();
+  if(remindersEnabled){
+    const pushAllowed=(oneSignal&&oneSignal.Notifications.permission)||('Notification'in window&&Notification.permission==='granted');
+    if(!hasPushEndpoint())show('Напоминания включены в приложении. Для push при заблокированном телефоне впишите адрес сервера в push-config.js.',6500);
+    else if(pushAllowed)show('Напоминания включены. Push придут, даже если телефон заблокирован.',4500);
+    else show('Напоминания включены в приложении. Разрешите уведомления, чтобы получать push на заблокированный экран.',6500);
+    syncPendingPushes();
+  }else{
+    const hadPush=tasks.some(t=>t.pushId);
+    tasks.forEach(t=>{if(t.pushId)cancelPush(t)});
+    if(hadPush)save();
+    show('Напоминания выключены.');
+  }
+};
 $('#today-label').textContent=dateLabel(new Date());render();
 if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').then(r=>{swRegistration=r}).catch(()=>{});
-setInterval(()=>{if(!remindersEnabled)return;const now=Date.now();for(const t of tasks){if(!t.done&&!t.notified&&new Date(t.at).getTime()<=now){t.notified=true;save();const reminderText='⏰ Напоминание: '+t.title;if('Notification'in window&&Notification.permission==='granted'&&swRegistration&&'showNotification'in swRegistration)swRegistration.showNotification('Напоминание',{body:t.title,tag:t.id}).catch(()=>show(reminderText,10000));else show(reminderText,10000)}}},1000);
+setInterval(()=>{if(!remindersEnabled)return;const now=Date.now();for(const t of tasks){if(!t.done&&!t.notified&&new Date(t.at).getTime()<=now){t.notified=true;save();const reminderText='⏰ Напоминание: '+t.title;if(!t.pushId&&'Notification'in window&&Notification.permission==='granted'&&swRegistration&&'showNotification'in swRegistration)swRegistration.showNotification('Напоминание',{body:t.title,tag:t.id}).catch(()=>show(reminderText,10000));else show(reminderText,10000)}}},1000);
+// --- Push-уведомления через OneSignal и серверный планировщик ---
+const PUSH_USER_KEY='my-assistant-push-user';
+let pushUserId=localStorage.getItem(PUSH_USER_KEY);
+if(!pushUserId){pushUserId='assistant-'+(crypto.randomUUID?crypto.randomUUID():Date.now().toString(36)+'-'+Math.random().toString(36).slice(2));localStorage.setItem(PUSH_USER_KEY,pushUserId)}
+const pushConfig=window.ASSISTANT_PUSH||{};
+let oneSignal=null,oneSignalReady=false;
+function hasPushEndpoint(){return /^https:\/\//.test(pushConfig.endpoint||'')}
+async function cancelPush(task){
+  const id=task.pushId;
+  if(!id)return;
+  task.pushId=null;
+  if(!hasPushEndpoint())return;
+  try{await fetch(pushConfig.endpoint.replace(/\/$/,'')+'/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})})}catch{}
+}
+async function schedulePush(task){
+  if(!remindersEnabled||task.done||task.pushId||!hasPushEndpoint()||!oneSignalReady)return {skipped:true};
+  if(new Date(task.at).getTime()<=Date.now()+2000)return {skipped:true};
+  try{
+    const res=await fetch(pushConfig.endpoint.replace(/\/$/,'')+'/schedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({taskId:task.id,externalId:pushUserId,title:task.title,at:task.at})});
+    const data=await res.json().catch(()=>({}));
+    if(!res.ok||!data.id)return {error:data.error||'сервер не принял задачу'};
+    task.pushId=data.id;
+    return {ok:true};
+  }catch{return {error:'нет связи с сервером push'}}
+}
+let syncingPushes=false;
+async function syncPendingPushes(){
+  if(syncingPushes||!remindersEnabled||!oneSignalReady||!hasPushEndpoint())return;
+  syncingPushes=true;
+  let scheduled=0,failed=0,lastError='';
+  for(const t of tasks){
+    if(t.done||t.pushId||new Date(t.at).getTime()<=Date.now()+2000)continue;
+    const r=await schedulePush(t);
+    if(r.ok)scheduled++;else if(r.error){failed++;lastError=r.error}
+  }
+  syncingPushes=false;
+  if(scheduled||failed)save();
+  if(failed)show('Push не запланирован для '+failed+' задач: '+lastError,7000);
+  else if(scheduled)show('Push-напоминания запланированы: '+scheduled+'.',4500);
+}
+if(pushConfig.appId){
+  window.OneSignalDeferred=window.OneSignalDeferred||[];
+  window.OneSignalDeferred.push(async OneSignal=>{
+    try{
+      await OneSignal.init({appId:pushConfig.appId,serviceWorkerPath:pushConfig.workerPath||'/assistant/push/onesignal/OneSignalSDKWorker.js',serviceWorkerParam:{scope:pushConfig.workerScope||'/assistant/push/onesignal/'}});
+      await OneSignal.login(pushUserId);
+      oneSignal=OneSignal;
+      oneSignalReady=true;
+      if(remindersEnabled)syncPendingPushes();
+    }catch(e){console.warn('OneSignal init:',e)}
+  });
+}
