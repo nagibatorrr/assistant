@@ -30,22 +30,23 @@ function submitTask(text){const t=(text||'').trim();if(!t){show('Введите 
 if(taskInput)taskInput.addEventListener('keydown',e=>{if(e.key==='Enter'){submitTask(taskInput.value)}});
 const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
 const voiceButton=$('#voice-btn');
-let recognition=null,voiceHandled=false;
+let recognition=null,voiceHandled=false,voiceStopping=false,voiceStopTimer=null;
 function resetVoiceButton(){voiceButton.classList.remove('listening');if(voiceHint)voiceHint.textContent='Введите задачу или нажмите микрофон, скажите фразу и нажмите микрофон ещё раз'}
 function finishVoice(text){const phrase=(text||'').trim();if(!phrase)return;const parsed=parseTask(phrase);if(parsed.error){if(voiceHint)voiceHint.textContent=`Распознано: ${phrase}`;show(`Не удалось создать задачу: «${phrase}». ${parsed.error}`);return}addTask(parsed.title,parsed.at);if(voiceHint)voiceHint.textContent='Добавлено: '+parsed.title}
 function startListening(){
-  if(recognition){try{recognition.stop()}catch{}return}
+  if(recognition){stopListening();return}
   if(!SpeechRecognition){show('Распознавание речи не поддерживается.');return}
-  voiceHandled=false;
+  voiceHandled=false;voiceStopping=false;
   const current=new SpeechRecognition();
   recognition=current;
   current.lang='ru-RU';current.continuous=false;current.interimResults=false;current.maxAlternatives=1;
-  current.onstart=()=>{voiceButton.classList.add('listening');if(voiceHint)voiceHint.textContent='Слушаю… нажмите микрофон ещё раз, чтобы закончить'};
+  current.onstart=()=>{if(recognition!==current||voiceStopping)return;voiceButton.classList.add('listening');if(voiceHint)voiceHint.textContent='Слушаю… нажмите микрофон ещё раз, чтобы закончить'};
   current.onresult=e=>{if(recognition!==current||voiceHandled)return;const result=e.results&&e.results[e.results.length-1];const spoken=result&&result[0]?result[0].transcript:'';if(spoken){voiceHandled=true;finishVoice(spoken)}};
   current.onerror=e=>{if(recognition!==current)return;if(e.error==='not-allowed')show('Разрешите доступ к микрофону в настройках iPhone.');else if(e.error==='network')show('Сбой соединения при распознавании. Попробуйте ещё раз.');else if(e.error!=='aborted'&&e.error!=='no-speech')show('Не удалось распознать речь. Попробуйте ещё раз.')};
-  current.onend=()=>{if(recognition!==current)return;recognition=null;voiceButton.classList.remove('listening');if(!voiceHandled&&voiceHint)voiceHint.textContent='Речь не распознана — нажмите микрофон и попробуйте ещё раз'};
+  current.onend=()=>{if(recognition!==current)return;clearTimeout(voiceStopTimer);recognition=null;voiceStopping=false;voiceButton.classList.remove('listening');if(!voiceHandled&&voiceHint)voiceHint.textContent='Речь не распознана — нажмите микрофон и попробуйте ещё раз'};
   try{current.start()}catch{recognition=null;resetVoiceButton();show('Не удалось включить микрофон.')}
 }
+function stopListening(){const current=recognition;if(!current||voiceStopping)return;voiceStopping=true;voiceButton.classList.remove('listening');if(voiceHint)voiceHint.textContent='Обрабатываю запись…';try{current.stop()}catch{}clearTimeout(voiceStopTimer);voiceStopTimer=setTimeout(()=>{if(recognition===current){try{current.abort()}catch{}recognition=null;voiceStopping=false;resetVoiceButton()}},3500)}
 if(voiceButton){voiceButton.addEventListener('click',startListening);voiceButton.addEventListener('contextmenu',e=>e.preventDefault())}
 const notifyButton=$('#notify-btn'),REMINDER_KEY='my-assistant-reminders-enabled';let remindersEnabled=localStorage.getItem(REMINDER_KEY)!=='false';
 function paintReminderSwitch(){notifyButton.setAttribute('aria-checked',String(remindersEnabled));notifyButton.setAttribute('aria-label',remindersEnabled?'Напоминания включены':'Напоминания выключены')}
