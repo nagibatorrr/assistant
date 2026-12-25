@@ -22,7 +22,12 @@ function parseTask(text){
 }
 function conflicts(candidate,skip){const start=new Date(candidate.at).getTime(),end=start+30*60000;return tasks.filter(t=>t.id!==skip&&!t.done).filter(t=>{const a=new Date(t.at).getTime();return start<a+30*60000&&a<end})}
 function addTask(title,at){const item={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),title,at,done:false};const overlaps=conflicts(item);tasks.push(item);tasks.sort((a,b)=>new Date(a.at)-new Date(b.at));save();if(overlaps.length)show('Задача добавлена. Внимание: это время пересекается с «'+overlaps[0].title+'».');else show('Задача добавлена.');if(remindersEnabled&&new Date(item.at).getTime()>Date.now()+2000){if(!hasPushEndpoint())show('Задача добавлена. Push не настроен: укажите адрес сервера в push-config.js.',6000);else if(oneSignalReady)schedulePush(item).then(r=>{if(r.ok){save();show('Push-напоминание запланировано.',4000)}else if(r.error)show('Задача добавлена, но push не запланирован: '+r.error,6500)})}}
-function render(){const box=$('#tasks');const upcoming=tasks.filter(t=>!t.done),finished=tasks.filter(t=>t.done);$('#count').textContent=upcoming.length?`${upcoming.length} ${plural(upcoming.length,['задача','задачи','задач'])}`:'';if(!tasks.length){box.innerHTML='<div class="empty">Пока задач нет.<br>Удерживайте микрофон внизу и скажите первую задачу.</div>';return}const ordered=[...upcoming,...finished];box.innerHTML='';let prev='';for(const t of ordered){const d=new Date(t.at),group=dayLabel(d);if(group!==prev){const head=document.createElement('div');head.className='task-group';head.textContent=group;box.append(head);prev=group}const conflictsHere=t.done?[]:conflicts(t,t.id);if(conflictsHere.length){const warning=document.createElement('div');warning.className='conflict';warning.textContent=`Пересечение по времени: «${t.title}» совпадает с «${conflictsHere[0].title}».`;box.append(warning)}const row=document.createElement('article');row.className='task'+(t.done?' done':'');row.innerHTML=`<div class="task-time">${timeLabel(d)}</div><div class="task-main"><div class="task-title"></div><div class="task-date">${dateLabel(d)}</div></div><div class="task-actions"><button class="small-btn toggle" title="${t.done?'Вернуть':'Выполнено'}">${t.done?'↶':'✓'}</button><button class="small-btn delete" title="Удалить">×</button></div>`;row.querySelector('.task-title').textContent=t.title;row.querySelector('.toggle').onclick=()=>{if(t.done){t.done=false;t.notified=false;save();if(remindersEnabled&&new Date(t.at).getTime()>Date.now())schedulePush(t).then(r=>{if(r.ok)save()})}else{t.done=true;if(t.pushId)cancelPush(t);save()}};row.querySelector('.delete').onclick=()=>{if(t.pushId)cancelPush(t);tasks=tasks.filter(x=>x.id!==t.id);save()};box.append(row)}}
+function render(){
+ const box=$('#tasks');
+ const upcoming=tasks.filter(t=>!t.done),finished=tasks.filter(t=>t.done);
+ $('#count').textContent=upcoming.length?`${upcoming.length} ${plural(upcoming.length,['задача','задачи','задач'])}`:'';
+ if(!tasks.length){box.innerHTML='<div class="empty">Пока задач нет.<br>Нажмите микрофон и скажите: «Позвонить через 30 секунд».</div>';return}
+ const ordered=[...upcoming,...finished];box.innerHTML='';let prev='';for(const t of ordered){const d=new Date(t.at),group=dayLabel(d);if(group!==prev){const head=document.createElement('div');head.className='task-group';head.textContent=group;box.append(head);prev=group}const conflictsHere=t.done?[]:conflicts(t,t.id);if(conflictsHere.length){const warning=document.createElement('div');warning.className='conflict';warning.textContent=`Пересечение по времени: «${t.title}» совпадает с «${conflictsHere[0].title}».`;box.append(warning)}const row=document.createElement('article');row.className='task'+(t.done?' done':'');row.innerHTML=`<div class="task-time">${timeLabel(d)}</div><div class="task-main"><div class="task-title"></div><div class="task-date">${dateLabel(d)}</div></div><div class="task-actions"><button class="small-btn toggle" title="${t.done?'Вернуть':'Выполнено'}">${t.done?'↶':'✓'}</button><button class="small-btn delete" title="Удалить">×</button></div>`;row.querySelector('.task-title').textContent=t.title;row.querySelector('.toggle').onclick=()=>{if(t.done){t.done=false;t.notified=false;save();if(remindersEnabled&&new Date(t.at).getTime()>Date.now())schedulePush(t).then(r=>{if(r.ok)save()})}else{t.done=true;if(t.pushId)cancelPush(t);save()}};row.querySelector('.delete').onclick=()=>{if(t.pushId)cancelPush(t);tasks=tasks.filter(x=>x.id!==t.id);save()};box.append(row)}}
 function plural(n,w){const x=n%10,y=n%100;return w[(x===1&&y!==11)?0:(x>=2&&x<=4&&(y<12||y>14))?1:2]}
 function show(msg,duration=3600){const el=$('#toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),duration)}
 const taskInput=$('#task-input'),voiceHint=$('#voice-hint');
@@ -40,7 +45,7 @@ const modeButton=$('#voice-mode');
 let localVoice=!SpeechRecognition||localStorage.getItem('voice-mode')==='whisper';
 let session=null,modelPromise=null,lastAdded='';
 function paintMode(){
-  if(modeButton)modeButton.textContent='Распознавание: '+(localVoice?'Whisper':'Safari');
+  if(modeButton)modeButton.textContent='Распознавание: '+(localVoice?'Whisper Tiny':'Safari');
 }
 paintMode();
 if(modeButton)modeButton.onclick=()=>{
@@ -48,7 +53,7 @@ if(modeButton)modeButton.onclick=()=>{
   localVoice=!localVoice;
   localStorage.setItem('voice-mode',localVoice?'whisper':'safari');
   paintMode();
-  voiceHint.textContent=localVoice?'Нажмите микрофон и говорите. Первая загрузка — около 95 МБ.':'Нажмите микрофон и говорите.';
+  voiceHint.textContent=localVoice?'Нажмите микрофон и говорите. Первая загрузка — около 50 МБ.':'Нажмите микрофон и говорите.';
 };
 function recording(on){
   voiceButton.classList.toggle('listening',on);
@@ -93,26 +98,37 @@ function listenSafari(s){
   rec.start();
 }
 async function loadWhisper(){
-  const {pipeline,env}=await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js');
+  const {pipeline,env}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js');
   env.allowLocalModels=false;
   env.backends.onnx.wasm.numThreads=1;
-  return pipeline('automatic-speech-recognition','Xenova/whisper-base',{quantized:true});
+  return pipeline('automatic-speech-recognition','onnx-community/whisper-tiny',{
+    device:'wasm',dtype:'q8',session_options:{enableCpuMemArena:false,enableMemPattern:false}
+  });
 }
 async function transcribe(s,blob){
+  let stage='декодирование';
   try{
     const audio=await new OfflineAudioContext(1,1,16000).decodeAudioData(await blob.arrayBuffer());
     const samples=audio.getChannelData(0);
     if(session!==s)return;
     if(!samples.some(x=>Math.abs(x)>.003))return complete(s,'В записи тишина. Проверьте выбранный микрофон.');
-    voiceHint.textContent='Загружаю Whisper… При первом запуске около 95 МБ.';
+    stage='загрузка';
+    voiceHint.textContent='Загружаю Whisper Tiny… При первом запуске около 50 МБ.';
     modelPromise??=loadWhisper().catch(err=>{modelPromise=null;throw err});
     const model=await modelPromise;
     if(session!==s)return;
     voiceHint.textContent='Распознаю речь на устройстве…';
-    const result=await model(samples,{language:'russian',task:'transcribe',max_new_tokens:80});
+    stage='распознавание';
+    const result=await model(samples,{language:'ru',task:'transcribe',max_new_tokens:64});
     s.text=result.text.trim();
     complete(s,'Whisper не распознал слова. Повторите фразу.');
-  }catch(err){complete(s,'Whisper: '+err.message.slice(0,130))}
+  }catch(err){
+    if(stage==='распознавание'&&session===s){
+      const failed=modelPromise;modelPromise=null;
+      failed?.then(model=>model.dispose()).catch(()=>{});
+    }
+    complete(s,`Whisper Tiny · ${stage}: ${String(err?.message||err).slice(0,155)}`);
+  }
 }
 async function listenLocal(s){
   try{
