@@ -7,7 +7,7 @@ function dateLabel(d){return new Intl.DateTimeFormat('ru-RU',{weekday:'long',day
 function timeLabel(d){return new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit'}).format(d)}
 function dayLabel(d){const now=new Date(),tom=new Date();tom.setDate(now.getDate()+1);const key=x=>x.toDateString();return key(d)===key(now)?'Сегодня':key(d)===key(tom)?'Завтра':dateLabel(d)}
 function parseTask(text){
- let s=text.trim(),now=new Date(),date=new Date(now),time=null,relative=false;
+ let s=text.trim().replace(/[.!?…]+$/,'').replace(/через\s+тридцать(?=\s+(?:сек|мин))/gi,'через 30').replace(/через\s+двадцать(?=\s+(?:сек|мин))/gi,'через 20'),now=new Date(),date=new Date(now),time=null,relative=false;
  const numbers={один:1,одна:1,одну:1,одного:1,два:2,две:2,двух:2,три:3,трёх:3,три:3,четыре:4,четырёх:4,пять:5,пяти:5,шесть:6,шести:6,семь:7,семи:7,восемь:8,восьми:8,девять:9,девяти:9,десять:10,десяти:10};
  const amount=v=>/^\d+$/.test(v)?Number(v):numbers[v]||0;
  const units='секунд(?:у|ы|а)?|сек\.?|минут(?:у|ы|а)?|мин\.?|час(?:а|ов)?|ч\.?|день|дня|дней';
@@ -27,27 +27,136 @@ function plural(n,w){const x=n%10,y=n%100;return w[(x===1&&y!==11)?0:(x>=2&&x<=4
 function show(msg,duration=3600){const el=$('#toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),duration)}
 const taskInput=$('#task-input'),voiceHint=$('#voice-hint');
 function submitTask(text){const t=(text||'').trim();if(!t){show('Введите задачу и время.');return}const p=parseTask(t);if(p.error){show(p.error);return}addTask(p.title,p.at);if(taskInput)taskInput.value='';if(voiceHint)voiceHint.textContent='Добавлено: '+p.title;}
-if(taskInput)taskInput.addEventListener('keydown',e=>{if(e.key==='Enter'){submitTask(taskInput.value)}});
+taskInput.addEventListener('keydown',e=>{
+  if(e.key!=='Enter'||e.isComposing)return;
+  if(session){stopVoice(session);return}
+  if(lastAdded&&taskInput.value===lastAdded){taskInput.value='';lastAdded='';return}
+  submitTask(taskInput.value);
+});
+taskInput.addEventListener('input',()=>{lastAdded=''});
 const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
 const voiceButton=$('#voice-btn');
-let recognition=null,voiceHandled=false,voiceStopping=false,voiceStopTimer=null;
-function resetVoiceButton(){voiceButton.classList.remove('listening');if(voiceHint)voiceHint.textContent='Введите задачу или нажмите микрофон, скажите фразу и нажмите микрофон ещё раз'}
-function finishVoice(text){const phrase=(text||'').trim();if(!phrase)return;const parsed=parseTask(phrase);if(parsed.error){if(voiceHint)voiceHint.textContent=`Распознано: ${phrase}`;show(`Не удалось создать задачу: «${phrase}». ${parsed.error}`);return}addTask(parsed.title,parsed.at);if(voiceHint)voiceHint.textContent='Добавлено: '+parsed.title}
-function startListening(){
-  if(recognition){stopListening();return}
-  if(!SpeechRecognition){show('Распознавание речи не поддерживается.');return}
-  voiceHandled=false;voiceStopping=false;
-  const current=new SpeechRecognition();
-  recognition=current;
-  current.lang='ru-RU';current.continuous=false;current.interimResults=false;current.maxAlternatives=1;
-  current.onstart=()=>{if(recognition!==current||voiceStopping)return;voiceButton.classList.add('listening');if(voiceHint)voiceHint.textContent='Слушаю… нажмите микрофон ещё раз, чтобы закончить'};
-  current.onresult=e=>{if(recognition!==current||voiceHandled)return;const result=e.results&&e.results[0];const spoken=result&&result[0]?result[0].transcript:'';if(spoken){voiceHandled=true;if(taskInput)taskInput.value=spoken;finishVoice(spoken)}};
-  current.onerror=e=>{if(recognition!==current)return;if(e.error==='not-allowed')show('Разрешите доступ к микрофону в настройках iPhone.');else if(e.error==='network')show('Сбой соединения при распознавании. Попробуйте ещё раз.');else if(e.error!=='aborted'&&e.error!=='no-speech')show('Не удалось распознать речь. Попробуйте ещё раз.')};
-  current.onend=()=>{if(recognition!==current)return;clearTimeout(voiceStopTimer);recognition=null;voiceStopping=false;voiceButton.classList.remove('listening');if(!voiceHandled&&voiceHint)voiceHint.textContent='Речь не распознана — нажмите микрофон и попробуйте ещё раз'};
-  try{current.start()}catch{recognition=null;resetVoiceButton();show('Не удалось включить микрофон.')}
+const modeButton=$('#voice-mode');
+let localVoice=!SpeechRecognition||localStorage.getItem('voice-mode')==='whisper';
+let session=null,modelPromise=null,lastAdded='';
+function paintMode(){
+  if(modeButton)modeButton.textContent='Распознавание: '+(localVoice?'Whisper':'Safari');
 }
-function stopListening(){const current=recognition;if(!current||voiceStopping)return;voiceStopping=true;voiceButton.classList.remove('listening');if(voiceHint)voiceHint.textContent='Обрабатываю запись…';try{current.stop()}catch{}clearTimeout(voiceStopTimer);voiceStopTimer=setTimeout(()=>{if(recognition===current){try{current.abort()}catch{}recognition=null;voiceStopping=false;resetVoiceButton()}},3500)}
-if(voiceButton){voiceButton.addEventListener('click',startListening);voiceButton.addEventListener('contextmenu',e=>e.preventDefault())}
+paintMode();
+if(modeButton)modeButton.onclick=()=>{
+  if(!SpeechRecognition)return;
+  localVoice=!localVoice;
+  localStorage.setItem('voice-mode',localVoice?'whisper':'safari');
+  paintMode();
+  voiceHint.textContent=localVoice?'Нажмите микрофон и говорите. Первая загрузка — около 95 МБ.':'Нажмите микрофон и говорите.';
+};
+function recording(on){
+  voiceButton.classList.toggle('listening',on);
+  voiceButton.setAttribute('aria-pressed',String(on));
+  voiceButton.setAttribute('aria-label',on?'Остановить запись':'Сказать задачу');
+}
+function complete(s,message){
+  if(session!==s)return;
+  session=null;
+  clearTimeout(s.timer);
+  recording(false);
+  if(modeButton)modeButton.disabled=false;
+  s.release?.();
+  if(!s.text){voiceHint.textContent=message||'Нет текста. Попробуйте другой режим под полем ввода.';return}
+  taskInput.value=s.text;
+  const parsed=parseTask(s.text);
+  if(parsed.error){voiceHint.textContent=parsed.error;return}
+  lastAdded=s.text;
+  addTask(parsed.title,parsed.at);
+  voiceHint.textContent='Добавлено: '+parsed.title+' · '+timeLabel(new Date(parsed.at));
+}
+function listenSafari(s){
+  const rec=new SpeechRecognition();
+  rec.lang='ru-RU';rec.continuous=false;rec.interimResults=true;
+  s.release=()=>{try{rec.abort()}catch{}};
+  s.stop=()=>{
+    s.timer=setTimeout(()=>complete(s,'Safari не вернул текст. Нажмите «Распознавание: Safari» и повторите.'),5000);
+    rec.stop();
+  };
+  rec.onstart=()=>{if(session===s&&!s.stopping)voiceHint.textContent='Слушаю… Для остановки нажмите ещё раз.'};
+  rec.onresult=e=>{
+    if(session!==s)return;
+    const parts=Array.from(e.results);
+    const text=parts.map(p=>p[0]?.transcript||'').join(' ').trim();
+    if(!text)return;
+    taskInput.value=s.text=text;
+    taskInput.scrollLeft=taskInput.scrollWidth;
+    if(parts.every(p=>p.isFinal))complete(s);
+  };
+  rec.onerror=e=>complete(s,e.error==='not-allowed'?'Нет разрешения на распознавание речи.':`Safari: ${e.error}. Выберите Whisper под полем и повторите.`);
+  rec.onend=()=>complete(s,'Safari завершил запись без текста. Выберите Whisper под полем и повторите.');
+  rec.start();
+}
+async function loadWhisper(){
+  const {pipeline,env}=await import('https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2/dist/transformers.min.js');
+  env.allowLocalModels=false;
+  env.backends.onnx.wasm.numThreads=1;
+  return pipeline('automatic-speech-recognition','Xenova/whisper-base',{quantized:true});
+}
+async function transcribe(s,blob){
+  try{
+    const audio=await new OfflineAudioContext(1,1,16000).decodeAudioData(await blob.arrayBuffer());
+    const samples=audio.getChannelData(0);
+    if(session!==s)return;
+    if(!samples.some(x=>Math.abs(x)>.003))return complete(s,'В записи тишина. Проверьте выбранный микрофон.');
+    voiceHint.textContent='Загружаю Whisper… При первом запуске около 95 МБ.';
+    modelPromise??=loadWhisper().catch(err=>{modelPromise=null;throw err});
+    const model=await modelPromise;
+    if(session!==s)return;
+    voiceHint.textContent='Распознаю речь на устройстве…';
+    const result=await model(samples,{language:'russian',task:'transcribe',max_new_tokens:80});
+    s.text=result.text.trim();
+    complete(s,'Whisper не распознал слова. Повторите фразу.');
+  }catch(err){complete(s,'Whisper: '+err.message.slice(0,130))}
+}
+async function listenLocal(s){
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:{noiseSuppression:false,echoCancellation:false,autoGainControl:false}});
+    const release=()=>stream.getTracks().forEach(track=>track.stop());
+    if(session!==s)return release();
+    s.release=release;
+    const rec=new MediaRecorder(stream),chunks=[];
+    rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
+    rec.onerror=()=>complete(s,'Ошибка записи микрофона.');
+    rec.onstop=()=>{
+      release();
+      if(session!==s)return;
+      recording(false);s.stopping=true;
+      clearTimeout(s.timer);
+      s.timer=setTimeout(()=>complete(s,'Whisper не ответил за две минуты.'),120000);
+      if(!chunks.length)return complete(s,'Запись пустая. Повторите фразу.');
+      transcribe(s,new Blob(chunks,{type:rec.mimeType}));
+    };
+    s.stop=()=>{s.timer=setTimeout(()=>complete(s,'Не удалось завершить запись.'),5000);rec.stop()};
+    rec.start();
+    voiceHint.textContent='Идёт запись. Нажмите микрофон ещё раз для распознавания.';
+    clearTimeout(s.timer);s.timer=setTimeout(()=>stopVoice(s),20000);
+  }catch(err){complete(s,'Микрофон: '+err.name+'. Проверьте разрешение на запись.')}
+}
+function stopVoice(s){
+  if(session!==s||s.stopping)return;
+  clearTimeout(s.timer);s.stopping=true;recording(false);
+  voiceHint.textContent='Обрабатываю запись…';
+  if(!s.stop)return complete(s,'Запись отменена.');
+  try{s.stop()}catch{complete(s,'Не удалось завершить запись.')}
+}
+voiceButton.onclick=()=>{
+  if(session)return stopVoice(session);
+  const s=session={text:'',stopping:false};
+  lastAdded='';recording(true);
+  if(modeButton)modeButton.disabled=true;
+  voiceHint.textContent='Включаю микрофон…';
+  s.timer=setTimeout(()=>stopVoice(s),25000);
+  try{if(localVoice)listenLocal(s);else listenSafari(s)}catch(err){complete(s,'Ошибка микрофона: '+err.name)}
+};
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden&&session&&!session.stopping){session.text='';complete(session,'Запись прервана.')}
+});
 const notifyButton=$('#notify-btn'),REMINDER_KEY='my-assistant-reminders-enabled';let remindersEnabled=localStorage.getItem(REMINDER_KEY)!=='false';
 function paintReminderSwitch(){notifyButton.setAttribute('aria-checked',String(remindersEnabled));notifyButton.setAttribute('aria-label',remindersEnabled?'Напоминания включены':'Напоминания выключены')}
 paintReminderSwitch();
