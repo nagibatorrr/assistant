@@ -166,32 +166,7 @@ function complete(s,message){
 }
 // Warm disk storage only. Don't initialize ONNX while opening the task list.
 const runtimeBase='https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/';
-const modelBase='https://huggingface.co/onnx-community/whisper-tiny/resolve/main/';
-let warmup=null;
-async function cacheVoiceFiles(){
-  if(engine||session||document.hidden||!window.caches||warmup)return;
-  const controller=warmup=new AbortController();
-  // Ask iOS to keep the downloaded model instead of evicting it as temporary data.
-  navigator.storage?.persist?.().catch(()=>{});
-  try{
-    for(const [key,base,files] of [
-      ['assistant-runtime-3.8.1',runtimeBase,['transformers.min.js','ort-wasm-simd-threaded.jsep.mjs','ort-wasm-simd-threaded.jsep.wasm']],
-      ['transformers-cache',modelBase,['config.json','generation_config.json','preprocessor_config.json','tokenizer_config.json','tokenizer.json','onnx/encoder_model_quantized.onnx','onnx/decoder_model_merged_quantized.onnx']]
-    ]){
-      const store=await caches.open(key);
-      const cached=new Set((await store.keys()).map(r=>r.url));
-      for(const file of files){
-        if(controller.signal.aborted||document.hidden||session||engine)return;
-        const url=base+file;
-        if(cached.has(url))continue;
-        const response=await fetch(url,{signal:controller.signal});
-        if(response.status!==200)return;
-        await store.put(url,response);
-      }
-    }
-  }catch{/* Optional: the worker can fetch missing files on demand. */}
-  finally{warmup=null}
-}
+// Only the worker caches what it actually needs, on first microphone use.
 // One model and one WASM heap per open app, with strictly sequential requests.
 function whisperWorker(){
   let model;
@@ -259,6 +234,7 @@ function voiceFailure(message){
 }
 function preload(){
   if(engine)return;
+  navigator.storage?.persist?.().catch(()=>{});
   localStorage.setItem(BUSY_KEY,'loading');
   let url;
   try{
@@ -369,7 +345,6 @@ function stopVoice(s){
 }
 voiceButton.onclick=()=>{
   if(session)return stopVoice(session);
-  warmup?.abort();
   const s=session={text:'',stopping:false,id:++serial};
   lastAdded='';
   voiceHint.textContent='Включаю микрофон…';
@@ -377,11 +352,9 @@ voiceButton.onclick=()=>{
   listenLocal(s);
 };
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden)warmup?.abort();
   if(document.hidden&&session?.stop&&!session.stopping){session.text='';complete(session,'Запись прервана.')}
 });
 window.addEventListener('pagehide',event=>{
-  warmup?.abort();
   if(session)complete(session,'Запись прервана.');
   releaseMic();
   if(!event.persisted||!ready||localStorage.getItem(BUSY_KEY))releaseModel();
@@ -528,9 +501,3 @@ if(pushConfig.appId){
   });
 }
 voiceHint.textContent='Нажмите микрофон, скажите задачу и нажмите ещё раз.';
-if(navigator.standalone||matchMedia('(display-mode: standalone)').matches){
-  setTimeout(cacheVoiceFiles,1500);
-  document.addEventListener('visibilitychange',()=>{
-    if(!document.hidden&&!engine)setTimeout(cacheVoiceFiles,1500);
-  });
-}
