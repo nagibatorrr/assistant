@@ -1,6 +1,6 @@
 *{box-sizing:border-box}
 html,body{margin:0;width:100%;height:100%;overflow:hidden}
-body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#fff;background:#14212a url("wallpaper.png") center center/cover fixed no-repeat}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#fff;background:#14212a url("wallpaper.png") center center/cover no-repeat}
 .screen{height:100vh;height:100dvh;min-height:100%;display:flex;flex-direction:column;padding:calc(18px + env(safe-area-inset-top)) 18px calc(22px + env(safe-area-inset-bottom));background:linear-gradient(180deg,rgba(7,18,27,.42),rgba(7,18,27,.2) 35%,rgba(5,13,20,.62));position:relative}
 .topbar{display:flex;justify-content:space-between;align-items:center;flex:none;padding:2px 3px 14px}
 .eyebrow{text-transform:capitalize;color:#ffffffb8;font-size:13px;margin-bottom:5px}
@@ -13,12 +13,11 @@ h2{font-size:18px;margin:0}
 .notify .toggle-knob{top:19px;left:12px}
 .notify[aria-checked="true"] .toggle-knob{transform:translateX(32px)}
 .notify[aria-checked="true"] .toggle-track{animation:neonPulse 1.5s ease-in-out 2 alternate}
-.schedule{min-height:0;flex:1;display:flex;flex-direction:column;padding:15px 14px 12px;border:1px solid #ffffff32;border-radius:23px;background:#101a2394;backdrop-filter:blur(14px);box-shadow:0 12px 36px #0003}
+.schedule{min-height:0;flex:1;display:flex;flex-direction:column;padding:15px 14px 12px;border:1px solid #ffffff32;border-radius:23px;background:#0b1822d9;box-shadow:0 12px 36px #0003}
 .section-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex:none}
 .count{font-size:13px;color:#ffffffad}
 .tasks{overflow-y:auto;overscroll-behavior:contain;display:grid;align-content:start;gap:9px;padding:1px 1px 8px;scrollbar-width:thin;scrollbar-color:#ffffff45 transparent}
 .task-group{font-size:12px;color:#ffffffb3;text-transform:capitalize;padding:8px 3px 0}
-.conflict{padding:9px 11px;border-radius:12px;background:#542c2acc;color:#ffe3db;font-size:12px;line-height:1.4}
 .task{display:flex;align-items:center;gap:11px;padding:12px 11px;border-radius:15px;background:#f5f7f8ed;color:#17202a;box-shadow:0 4px 15px #0002}
 .task-time{font-size:13px;font-weight:750;color:#486a7f;min-width:48px}
 .task-main{flex:1;min-width:0}
@@ -30,10 +29,10 @@ h2{font-size:18px;margin:0}
 .empty{margin:auto 2px;padding:20px 14px;border:1px dashed #ffffff55;border-radius:15px;text-align:center;color:#ffffffc4;font-size:14px;line-height:1.45}
 .voice-hint{flex:none;text-align:center;font-size:12px;color:#ffffffd1;text-shadow:0 1px 5px #000;margin:13px 0 9px;min-height:16px}
 .composer{flex:none;display:flex;gap:9px;align-items:center;padding:0 1px}
-#task-input{flex:1;min-width:0;font:inherit;color:#fff;background:#101a2394;border:1px solid #ffffff32;border-radius:14px;padding:13px 14px;outline:none;backdrop-filter:blur(12px)}
+#task-input{flex:1;min-width:0;font:inherit;font-size:16px;color:#fff;background:#0b1822cc;border:1px solid #ffffff32;border-radius:14px;padding:13px 14px;outline:none}
 #task-input::placeholder{color:#ffffff99}
 #task-input:focus{border-color:#53ff8d}
-.voice-btn{flex:none;width:48px;height:48px;border:1px solid #ffffff70;border-radius:50%;background:rgba(220,235,245,.2);backdrop-filter:blur(12px);display:grid;place-items:center;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;transition:transform .15s,background .2s}
+.voice-btn{flex:none;width:48px;height:48px;border:1px solid #ffffff70;border-radius:50%;background:rgba(220,235,245,.16);display:grid;place-items:center;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;transition:transform .15s,background .2s}
 .mic-image{width:26px;height:26px;object-fit:contain;opacity:.9;filter:drop-shadow(0 2px 5px #0006);pointer-events:none}
 .voice-btn.listening{position:relative;background:radial-gradient(circle,#174e38d9,#06291ee6);border-color:#53ff8d;box-shadow:0 0 8px #53ff8dad,0 0 19px #25ff7766,inset 0 0 10px #53ff8d55;transform:scale(1.04)}
 .listening .mic-image{opacity:1;filter:brightness(0) saturate(100%) invert(78%) sepia(76%) saturate(734%) hue-rotate(67deg) brightness(1.12) drop-shadow(0 0 4px #53ff8d)}

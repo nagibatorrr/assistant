@@ -1,13 +1,23 @@
 const KEY='my-assistant-tasks-v1';
 let tasks=load();let toastTimer;let swRegistration=null;
 const $=s=>document.querySelector(s);
-function load(){try{return JSON.parse(localStorage.getItem(KEY))||[]}catch{return []}}
-function save(){localStorage.setItem(KEY,JSON.stringify(tasks));render()}
+function load(){
+  try{
+    const value=JSON.parse(localStorage.getItem(KEY));
+    if(!Array.isArray(value))return [];
+    return value.filter(t=>t&&typeof t==='object'&&typeof t.title==='string'&&typeof t.at==='string'&&Number.isFinite(Date.parse(t.at)));
+  }catch{return []}
+}
+function save(){
+  try{localStorage.setItem(KEY,JSON.stringify(tasks))}
+  catch{show('Не удалось сохранить задачи: проверьте свободное место на iPhone.',6000)}
+  render();
+}
 function dateLabel(d){return new Intl.DateTimeFormat('ru-RU',{weekday:'long',day:'numeric',month:'long'}).format(d)}
 function timeLabel(d){return new Intl.DateTimeFormat('ru-RU',{hour:'2-digit',minute:'2-digit'}).format(d)}
 function dayLabel(d){const now=new Date(),tom=new Date();tom.setDate(now.getDate()+1);const key=x=>x.toDateString();return key(d)===key(now)?'Сегодня':key(d)===key(tom)?'Завтра':dateLabel(d)}
 function parseTask(text){
- let s=text.trim().replace(/[.!?…]+$/,'').replace(/через\s+тридцать(?=\s+(?:сек|мин))/gi,'через 30').replace(/через\s+двадцать(?=\s+(?:сек|мин))/gi,'через 20'),now=new Date(),date=new Date(now),time=null,relative=false;
+ let s=String(text||'').trim().replace(/[.!?…]+$/,'').replace(/через\s+тридцать(?=\s+(?:сек|мин))/gi,'через 30').replace(/через\s+двадцать(?=\s+(?:сек|мин))/gi,'через 20'),now=new Date(),date=new Date(now),time=false,relative=false;
  const numbers={один:1,одна:1,одну:1,одного:1,два:2,две:2,двух:2,три:3,трёх:3,три:3,четыре:4,четырёх:4,пять:5,пяти:5,шесть:6,шести:6,семь:7,семи:7,восемь:8,восьми:8,девять:9,девяти:9,десять:10,десяти:10};
  const amount=v=>/^\d+$/.test(v)?Number(v):numbers[v]||0;
  const units='секунд(?:у|ы|а)?|сек\.?|минут(?:у|ы|а)?|мин\.?|час(?:а|ов)?|ч\.?|день|дня|дней';
@@ -16,19 +26,40 @@ function parseTask(text){
  if(secondsRel){const n=amount(secondsRel[1]);if(n>0){date=new Date(now.getTime()+n*1000);relative=true;s=s.replace(secondsRel[0],' ')}}
  const rel=relative?null:s.match(new RegExp('(?:^|\\s)через\\s+(полминуты|полчаса|полтора\\s+часа|(?:(?:'+amountPattern+')\\s*)?(?:'+units+')(?:\\s+и?\\s*(?:(?:'+amountPattern+')\\s*)?(?:'+units+'))?)','i'));
  if(rel){let total=0;const phrase=rel[1].toLowerCase();if(phrase==='полминуты')total=.5;else if(phrase==='полчаса')total=30;else if(phrase.startsWith('полтора'))total=90;else{const piecePattern=new RegExp('(?:(\\d+|[а-яё]+)\\s*)?('+units+')','gi'),pieces=[...phrase.matchAll(piecePattern)];for(const piece of pieces){const n=piece[1]?amount(piece[1]):1,u=piece[2].toLowerCase();total+=n*(/^сек/.test(u)?1/60:/^мин/.test(u)?1:/^(?:день|дня|дней)$/.test(u)?1440:60)}}if(total>0){date=new Date(now.getTime()+total*60000);relative=true;s=s.replace(rel[0],' ')}}
- if(!relative){const tm=s.match(/(?:в\s*)?(\d{1,2})[:.](\d{2})/);if(tm){date.setHours(+tm[1],+tm[2],0,0);time=tm[0];s=s.replace(tm[0],' ')}else{const hr=s.match(/\bв\s+(\d{1,2})\s*(?:час(?:а|ов)?|ч\.?)(?!\w)/i);if(hr){date.setHours(+hr[1],0,0,0);time=hr[0];s=s.replace(hr[0],' ')}}
-  if(/(?:^|\s)послезавтра(?=\s|$)/i.test(s)){date.setDate(date.getDate()+2);s=s.replace(/(?:^|\s)послезавтра(?=\s|$)/i,' ')}else if(/(?:^|\s)завтра(?=\s|$)/i.test(s)){date.setDate(date.getDate()+1);s=s.replace(/(?:^|\s)завтра(?=\s|$)/i,' ')}else if(/(?:^|\s)сегодня(?=\s|$)/i.test(s))s=s.replace(/(?:^|\s)сегодня(?=\s|$)/i,' ')}
- if(!relative&&!time)return {error:'Укажите время, например «в 15:00» или «через час».'};if(date<=now)return {error:'Это время уже прошло. Укажите будущее время.'};s=s.replace(/^\s*(напомни(?:ть)?|пожалуйста|мне)\s*/i,'').replace(/\s+/g,' ').trim();return {title:s||'Напоминание',at:date.toISOString()}
+ if(!relative){
+  // A dot is a time separator only after «в»: otherwise «2.5 кг» becomes 02:05.
+  const tm=s.match(/(?:^|\s)в\s+(\d{1,2})[:.](\d{2})(?=\s|$)/i)||s.match(/(?:^|\s)(\d{1,2}):(\d{2})(?=\s|$)/);
+  if(tm){
+   const h=+tm[1],m=+tm[2];
+   if(h>23||m>59)return {error:'Такого времени не бывает. Укажите, например, «в 15:00».'};
+   date.setHours(h,m,0,0);time=true;s=s.replace(tm[0],' ');
+  }else{
+   const hr=s.match(/(?:^|\s)в\s+(\d{1,2})(?:\s*(?:час(?:а|ов)?|ч\.?))?(?=\s|$)/i);
+   if(hr){
+    const h=+hr[1];
+    if(h>23)return {error:'Такого времени не бывает. Укажите, например, «в 15:00».'};
+    date.setHours(h,0,0,0);time=true;s=s.replace(hr[0],' ');
+   }
+  }
+  if(/(?:^|\s)послезавтра(?=\s|$)/i.test(s)){date.setDate(date.getDate()+2);s=s.replace(/(?:^|\s)послезавтра(?=\s|$)/i,' ')}
+  else if(/(?:^|\s)завтра(?=\s|$)/i.test(s)){date.setDate(date.getDate()+1);s=s.replace(/(?:^|\s)завтра(?=\s|$)/i,' ')}
+  else if(/(?:^|\s)сегодня(?=\s|$)/i.test(s))s=s.replace(/(?:^|\s)сегодня(?=\s|$)/i,' ');
+ }
+ if(!relative&&!time)return {error:'Укажите время, например «в 15:00» или «через час».'};
+ if(date<=now)return {error:'Это время уже прошло. Укажите будущее время.'};
+ // Remove every polite prefix, not just «Напомни» in «Напомни, мне, ...».
+ while(/^(?:напомни(?:ть)?|пожалуйста|мне)(?=\s|$|[,;:])[\s,;:]*/i.test(s))s=s.replace(/^(?:напомни(?:ть)?|пожалуйста|мне)(?=\s|$|[,;:])[\s,;:]*/i,'');
+ s=s.replace(/\s+/g,' ').trim();return {title:s||'Напоминание',at:date.toISOString()}
 }
 const NUMBER_KEY=KEY+'-counter';
-let counter=tasks.reduce((max,t)=>Math.max(max,t.number||0),Number(localStorage.getItem(NUMBER_KEY))||0);
+let counter=tasks.reduce((max,t)=>Math.max(max,Number.isInteger(t.number)&&t.number>0?t.number:0),Number(localStorage.getItem(NUMBER_KEY))||0);
 function nextNumber(){
   localStorage.setItem(NUMBER_KEY,String(++counter));
   return counter;
 }
-if(tasks.some(t=>!t.number)){
-  for(const t of tasks)if(!t.number)t.number=nextNumber();
-  localStorage.setItem(KEY,JSON.stringify(tasks));
+if(tasks.some(t=>!Number.isInteger(t.number)||t.number<1)){
+  for(const t of tasks)if(!Number.isInteger(t.number)||t.number<1)t.number=nextNumber();
+  save();
 }
 function saveSorted(){tasks.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));save()}
 function addTask(title,at){
@@ -46,9 +77,13 @@ function readNumber(text){
   if(parts.length===2&&parts[0]>=20&&parts[0]<100&&parts[1]<10)return parts[0]+parts[1];
 }
 function moveTask(command){
-  const text=command.toLowerCase().replace(/ё/g,'е').replace(/[,.!?;:…]/g,' ').replace(/[№#]/g,' номер ').replace(/\s+/g,' ').trim();
-  if(!/^(?:пожалуйста )?(?:перенеси|перенести|перенесите|сдвинь|сдвинуть|передвинь|отложи) /.test(text))return null;
-  const match=text.match(/^(?:пожалуйста )?\S+ (?:мне )?(?:задачу|напоминание) (?:под )?(?:номер(?:ом)?\s*)?(.+?) (позже|позднее|вперед|раньше|назад|попозже)?\s*на (?:([а-я\d ]+?)\s*)?(секунд[уы]?|сек|минут[уы]?|мин|час(?:а|ов)?|ч|день|дня|дней)(?: (позже|позднее|вперед|раньше|назад|попозже))?$/);
+  let s=String(command||'').toLowerCase().replace(/ё/g,'е').replace(/[,.!?;:…]/g,' ').replace(/[№#]/g,' номер ').replace(/\s+/g,' ').trim();
+  s=s.replace(/\s+/g,' ').replace(/(?:^|\s)пожалуйста(?=\s|$)/g,' ').trim().replace(/\s+/g,' ');
+  // Only commands that explicitly mention a task are moves. «Перенеси встречу на 15:00» is a new task.
+  const verb=s.match(/^(?:перенеси|перенести|перенесите|сдвинь|сдвинуть|передвинь|отложи) (?:мне )?(?:задачу|напоминание)(?= |$)/);
+  if(!verb)return null;
+  s=s.slice(verb[0].length).trim().replace(/^(?:под )?(?:номер(?:ом)? )?/,'');
+  const match=s.match(/^(.+?)(?: (позже|позднее|вперед|раньше|назад|попозже))? на (?:([а-я\d ]+?) )?(секунд[уы]?|сек|минут[уы]?|мин|час(?:а|ов)?|ч|день|дня|дней)(?: (позже|позднее|вперед|раньше|назад|попозже))?$/);
   const example={error:'Скажите: «Перенеси задачу номер три на 23 минуты позже».'};
   if(!match)return example;
   const [,id,before,amount,unit,after]=match;
@@ -136,6 +171,8 @@ let warmup=null;
 async function cacheVoiceFiles(){
   if(engine||session||document.hidden||!window.caches||warmup)return;
   const controller=warmup=new AbortController();
+  // Ask iOS to keep the downloaded model instead of evicting it as temporary data.
+  navigator.storage?.persist?.().catch(()=>{});
   try{
     for(const [key,base,files] of [
       ['assistant-runtime-3.8.1',runtimeBase,['transformers.min.js','ort-wasm-simd-threaded.jsep.mjs','ort-wasm-simd-threaded.jsep.wasm']],
@@ -329,6 +366,7 @@ document.addEventListener('visibilitychange',()=>{
   if(document.hidden&&session?.stop&&!session.stopping){session.text='';complete(session,'Запись прервана.')}
 });
 window.addEventListener('pagehide',event=>{
+  warmup?.abort();
   if(session)complete(session,'Запись прервана.');
   if(!event.persisted||!ready||localStorage.getItem(BUSY_KEY))releaseModel();
 });
@@ -392,11 +430,11 @@ async function updateReminder(task,oldId){
   if(!await cancelled)show('Старый push может прийти.'+(result.error?' Новый push не запланирован.':''),7500);
   else if(result.error)show(`№${task.number}: push не запланирован — ${result.error}`,6500);
   else if(result.ok)show(`Push для №${task.number} запланирован на ${timeLabel(new Date(task.at))}.`);
-  else if(remindersEnabled&&!oneSignalReady&&!task.pushId)show('Задача сохранена. Жду подключения push.');
+  else if(remindersEnabled&&(!oneSignalReady||!pushSubscribed())&&!task.pushId)show('Задача сохранена. Жду подключения push.');
 }
 const pendingPush=new WeakMap();
 async function schedulePush(task){
-  if(!remindersEnabled||task.done||task.pushId||!tasks.includes(task)||!hasPushEndpoint()||!oneSignalReady)return {skipped:true};
+  if(!remindersEnabled||task.done||task.pushId||!tasks.includes(task)||!hasPushEndpoint()||!oneSignalReady||!pushSubscribed())return {skipped:true};
   if(new Date(task.at).getTime()<=Date.now()+2000)return {skipped:true};
   if(pendingPush.get(task)?.at===task.at)return {skipped:true};
   const request={at:task.at};
@@ -415,28 +453,47 @@ async function schedulePush(task){
   }catch{return {error:'нет связи с сервером push'}}
   finally{if(pendingPush.get(task)===request)pendingPush.delete(task)}
 }
+function pushSubscribed(){try{return !!oneSignal?.User?.PushSubscription?.id}catch{return false}}
+function waitForPushSubscription(timeout=10000){
+  return new Promise(resolve=>{
+    const started=Date.now();
+    const check=()=>{
+      let id='';
+      try{id=oneSignal?.User?.PushSubscription?.id||''}catch{}
+      if(id||Date.now()-started>=timeout)return resolve(!!id);
+      setTimeout(check,250);
+    };
+    check();
+  });
+}
 let syncingPushes=false;
 async function syncPendingPushes(){
   if(syncingPushes||!remindersEnabled||!oneSignalReady||!hasPushEndpoint())return;
   syncingPushes=true;
-  let scheduled=0,failed=0,lastError='';
-  for(const t of tasks){
-    if(t.done||t.pushId||new Date(t.at).getTime()<=Date.now()+2000)continue;
-    const r=await schedulePush(t);
-    if(r.ok)scheduled++;else if(r.error){failed++;lastError=r.error}
-  }
-  syncingPushes=false;
-  if(scheduled||failed)save();
-  if(failed)show('Push не запланирован для '+failed+' задач: '+lastError,7000);
-  else if(scheduled)show('Push-напоминания запланированы: '+scheduled+'.',4500);
+  try{
+    // On first launch the push token appears later than login().
+    await waitForPushSubscription();
+    if(!remindersEnabled)return;
+    let scheduled=0,failed=0,lastError='';
+    for(const t of tasks){
+      if(t.done||t.pushId||new Date(t.at).getTime()<=Date.now()+2000)continue;
+      const r=await schedulePush(t);
+      if(r.ok)scheduled++;else if(r.error){failed++;lastError=r.error}
+    }
+    if(scheduled||failed)save();
+    if(failed)show('Push не запланирован для '+failed+' задач: '+lastError,7000);
+    else if(scheduled)show('Push-напоминания запланированы: '+scheduled+'.',4500);
+  }finally{syncingPushes=false}
 }
-function reportPushStatus(){
+async function reportPushStatus(){
   if(oneSignalError){show('Push-сервис не подключился: '+oneSignalError,7000);return}
   if(!oneSignal){show('Push-сервис ещё загружается. Подождите пару секунд и включите снова.',6000);return}
+  if(!remindersEnabled)return;
   let subId='';
   try{subId=(oneSignal.User&&oneSignal.User.PushSubscription)?(oneSignal.User.PushSubscription.id||''):''}catch{}
   let perm=false;
   try{perm=!!(oneSignal.Notifications&&oneSignal.Notifications.permission)}catch{}
+  if(!subId&&perm)subId=await waitForPushSubscription(5000)?oneSignal.User.PushSubscription.id:'';
   if(!remindersEnabled)return;
   if(subId&&perm&&oneSignal.User.PushSubscription.optedIn)show('Push подключены: устройство подписано.',5000);
   else if(perm)show('Разрешение есть, но подписка не создана. Убедитесь, что приложение открыто с иконки «Домой» (нужен iOS 16.4+).',7000);
