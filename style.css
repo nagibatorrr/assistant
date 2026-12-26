@@ -8,7 +8,11 @@ h1{font-size:27px;line-height:1.1;letter-spacing:-.5px;margin:0;text-shadow:0 2p
 h2{font-size:18px;margin:0}
 .notify{width:82px;height:65px;position:relative;display:block;padding:0;border:0;background:transparent;touch-action:manipulation}.notify img{position:absolute;object-fit:fill;pointer-events:none;transition:filter .25s ease,transform .32s cubic-bezier(.2,.8,.2,1)}.toggle-track{left:0;top:0;width:76px;height:76px;filter:brightness(0) invert(1) opacity(.68) drop-shadow(0 2px 5px #0005)}.toggle-knob{width:26px;height:26px;left:8px;top:25px;filter:brightness(0) invert(1) opacity(.9) drop-shadow(0 1px 4px #0005)}.notify[aria-checked="true"] .toggle-track{filter:brightness(0) saturate(100%) invert(78%) sepia(76%) saturate(734%) hue-rotate(67deg) brightness(1.12) drop-shadow(0 0 5px #53ff8d) drop-shadow(0 0 12px #53ff8d)}.notify[aria-checked="true"] .toggle-knob{transform:translateX(32px);filter:brightness(0) saturate(100%) invert(78%) sepia(76%) saturate(734%) hue-rotate(67deg) brightness(1.12) drop-shadow(0 0 5px #53ff8d) drop-shadow(0 0 12px #53ff8d)}
 @keyframes neonPulse{from{filter:brightness(0) saturate(100%) invert(78%) sepia(76%) saturate(734%) hue-rotate(67deg) brightness(1.03) drop-shadow(0 0 4px #53ff8d)}to{filter:brightness(0) saturate(100%) invert(78%) sepia(76%) saturate(734%) hue-rotate(67deg) brightness(1.18) drop-shadow(0 0 8px #53ff8d) drop-shadow(0 0 15px #53ff8d)}}
-.notify[aria-checked="true"] .toggle-track{animation:neonPulse 1.5s ease-in-out infinite alternate}
+.notify:disabled,.voice-btn:disabled{opacity:.55;cursor:progress}
+.notify .toggle-track{top:-6px;left:3px}
+.notify .toggle-knob{top:19px;left:12px}
+.notify[aria-checked="true"] .toggle-knob{transform:translateX(32px)}
+.notify[aria-checked="true"] .toggle-track{animation:neonPulse 1.5s ease-in-out 2 alternate}
 .schedule{min-height:0;flex:1;display:flex;flex-direction:column;padding:15px 14px 12px;border:1px solid #ffffff32;border-radius:23px;background:#101a2394;backdrop-filter:blur(14px);box-shadow:0 12px 36px #0003}
 .section-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;flex:none}
 .count{font-size:13px;color:#ffffffad}
