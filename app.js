@@ -112,7 +112,7 @@ taskInput.addEventListener('keydown',e=>{
 });
 taskInput.addEventListener('input',()=>{lastAdded=''});
 const voiceButton=$('#voice-btn');
-let session=null,modelPromise=null,lastAdded='';
+let session=null,lastAdded='';
 function recording(on){
   voiceButton.classList.toggle('listening',on);
   voiceButton.setAttribute('aria-pressed',String(on));
@@ -123,18 +123,63 @@ function complete(s,message){
   session=null;
   clearTimeout(s.timer);
   recording(false);
+  s.worker?.terminate();
   s.release?.();
   if(!s.text){voiceHint.textContent=message||'Речь не распознана. Повторите фразу.';return}
   taskInput.value=s.text;
   submitTask(s.text,true);
 }
-async function loadWhisper(){
-  const {pipeline,env}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js');
-  env.allowLocalModels=false;
-  env.backends.onnx.wasm.numThreads=1;
-  return pipeline('automatic-speech-recognition','onnx-community/whisper-tiny',{
-    device:'wasm',dtype:'q8',session_options:{enableCpuMemArena:false,enableMemPattern:false}
-  });
+// Runs in its own worker so the WASM heap can be released after each phrase.
+function whisperWorker(){
+  self.onmessage=async ({data:{samples,pages}})=>{
+    let stage='загрузка';
+    try{
+      // ORT 1.21 requests a 65536-page maximum even in single-threaded mode.
+      // Limit only that shared allocation, only in this isolated worker.
+      const Memory=WebAssembly.Memory;
+      WebAssembly.Memory=class extends Memory{
+        constructor(options){
+          super(options.shared&&options.maximum===65536&&options.initial===256
+            ? {...options,maximum:pages}:options);
+        }
+      };
+      const {pipeline,env}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js');
+      env.allowLocalModels=false;
+      env.backends.onnx.wasm.numThreads=1;
+      const model=await pipeline('automatic-speech-recognition','onnx-community/whisper-tiny',{
+        device:'wasm',dtype:'q8',session_options:{enableCpuMemArena:false,enableMemPattern:false}
+      });
+      stage='распознавание';
+      self.postMessage({stage});
+      const result=await model(samples,{language:'ru',task:'transcribe',max_new_tokens:64});
+      self.postMessage({text:result.text.trim()});
+    }catch(err){self.postMessage({stage,error:String(err?.message||err).slice(0,180)})}
+  };
+}
+function runWhisper(s,samples,pages=8192){
+  const source=new Blob([`(${whisperWorker.toString()})();`],{type:'text/javascript'});
+  const url=URL.createObjectURL(source);
+  let worker;
+  try{worker=s.worker=new Worker(url,{type:'module'})}
+  finally{URL.revokeObjectURL(url)}
+  worker.onerror=e=>{
+    if(s.worker===worker)complete(s,'Whisper Tiny: '+(e.message||'не удалось запустить обработку записи.'));
+  };
+  worker.onmessage=({data})=>{
+    if(session!==s||s.worker!==worker)return;
+    if(data.error){
+      const oom=/out of memory|allocation failed|cannot allocate/i.test(data.error);
+      if(oom&&data.stage==='загрузка'&&pages===8192){
+        worker.terminate();
+        voiceHint.textContent='Повторяю с меньшим лимитом памяти…';
+        try{runWhisper(s,samples,6144)}catch{complete(s,'Не удалось перезапустить Whisper Tiny.')}
+        return;
+      }
+      complete(s,oom?'Не хватает памяти. Полностью закройте помощника и откройте снова.':`Whisper Tiny · ${data.stage}: ${data.error}`);
+    }else if(data.stage){voiceHint.textContent='Распознаю речь на устройстве…'}
+    else{s.text=data.text;complete(s,'Whisper не распознал слова. Повторите фразу.')}
+  };
+  worker.postMessage({samples,pages});
 }
 async function transcribe(s,blob){
   let stage='декодирование';
@@ -144,20 +189,9 @@ async function transcribe(s,blob){
     if(session!==s)return;
     if(!samples.some(x=>Math.abs(x)>.003))return complete(s,'В записи тишина. Проверьте выбранный микрофон.');
     stage='загрузка';
-    voiceHint.textContent='Загружаю Whisper Tiny… При первом запуске около 50 МБ.';
-    modelPromise??=loadWhisper().catch(err=>{modelPromise=null;throw err});
-    const model=await modelPromise;
-    if(session!==s)return;
-    voiceHint.textContent='Распознаю речь на устройстве…';
-    stage='распознавание';
-    const result=await model(samples,{language:'ru',task:'transcribe',max_new_tokens:64});
-    s.text=result.text.trim();
-    complete(s,'Whisper не распознал слова. Повторите фразу.');
+    voiceHint.textContent='Whisper Tiny · v37 — загружаю модель…';
+    runWhisper(s,samples);
   }catch(err){
-    if(stage==='распознавание'&&session===s){
-      const failed=modelPromise;modelPromise=null;
-      failed?.then(model=>model.dispose()).catch(()=>{});
-    }
     complete(s,`Whisper Tiny · ${stage}: ${String(err?.message||err).slice(0,155)}`);
   }
 }
