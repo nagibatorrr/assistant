@@ -129,6 +129,32 @@ function complete(s,message){
   taskInput.value=s.text;
   submitTask(s.text,true);
 }
+// Warm disk storage only. Don't initialize ONNX while opening the task list.
+const runtimeBase='https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/';
+const modelBase='https://huggingface.co/onnx-community/whisper-tiny/resolve/main/';
+let warmup=null;
+async function cacheVoiceFiles(){
+  if(engine||session||document.hidden||!window.caches||warmup)return;
+  const controller=warmup=new AbortController();
+  try{
+    for(const [key,base,files] of [
+      ['assistant-runtime-3.8.1',runtimeBase,['transformers.min.js','ort-wasm-simd-threaded.jsep.mjs','ort-wasm-simd-threaded.jsep.wasm']],
+      ['transformers-cache',modelBase,['config.json','generation_config.json','preprocessor_config.json','tokenizer_config.json','tokenizer.json','onnx/encoder_model_quantized.onnx','onnx/decoder_model_merged_quantized.onnx']]
+    ]){
+      const store=await caches.open(key);
+      const cached=new Set((await store.keys()).map(r=>r.url));
+      for(const file of files){
+        if(controller.signal.aborted||document.hidden||session||engine)return;
+        const url=base+file;
+        if(cached.has(url))continue;
+        const response=await fetch(url,{signal:controller.signal});
+        if(response.status!==200)return;
+        await store.put(url,response);
+      }
+    }
+  }catch{/* Optional: the worker can fetch missing files on demand. */}
+  finally{warmup=null}
+}
 // One model and one WASM heap per open app, with strictly sequential requests.
 function whisperWorker(){
   let model;
@@ -148,13 +174,34 @@ function whisperWorker(){
             ? {...options,maximum:6144}:options);
         }
       };
-      const {pipeline,env}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js');
+      const base=runtimeBase;
+      const cache=await self.caches?.open('assistant-runtime-3.8.1').catch(()=>null);
+      const urls=[];
+      async function asset(file){
+        const url=base+file;
+        if(!cache)return url;
+        let response=await cache.match(url).catch(()=>null);
+        if(!response){
+          response=await fetch(url);
+          if(!response.ok)throw Error(`HTTP ${response.status}: ${file}`);
+          await cache.put(url,response.clone()).catch(()=>{});
+        }
+        const blobURL=URL.createObjectURL(await response.blob());
+        urls.push(blobURL);
+        return blobURL;
+      }
+      const {pipeline,env}=await import(await asset('transformers.min.js'));
       env.allowLocalModels=false;
       env.backends.onnx.wasm.numThreads=1;
+      env.backends.onnx.wasm.wasmPaths={
+        mjs:await asset('ort-wasm-simd-threaded.jsep.mjs'),
+        wasm:await asset('ort-wasm-simd-threaded.jsep.wasm')
+      };
       env.useBrowserCache=typeof caches!=='undefined';
       model=await pipeline('automatic-speech-recognition','onnx-community/whisper-tiny',{
         device:'wasm',dtype:'q8',session_options:{enableCpuMemArena:false,enableMemPattern:false}
       });
+      urls.forEach(url=>URL.revokeObjectURL(url));
       WebAssembly.Memory=Memory;
       self.postMessage({ready:true});
     }catch(err){self.postMessage({error:String(err?.message||err).slice(0,120)})}
@@ -174,13 +221,11 @@ function voiceFailure(message){
   voiceButton.setAttribute('aria-label','Повторить загрузку Whisper Tiny');
 }
 function preload(){
-  if(engine||document.hidden)return;
-  voiceButton.disabled=true;
-  voiceHint.textContent='Загружаю Whisper Tiny… Можно вводить задачи текстом.';
+  if(engine)return;
   localStorage.setItem(BUSY_KEY,'loading');
   let url;
   try{
-    const source=new Blob([`(${whisperWorker.toString()})();`],{type:'text/javascript'});
+    const source=new Blob([`const runtimeBase=${JSON.stringify(runtimeBase)};(${whisperWorker.toString()})();`],{type:'text/javascript'});
     url=URL.createObjectURL(source);
     engine=new Worker(url,{type:'module'});
   }catch{voiceFailure('Не удалось запустить Whisper Tiny. Нажмите микрофон для повтора.');return}
@@ -196,13 +241,23 @@ function preload(){
     }
     localStorage.removeItem(BUSY_KEY);
     if(data.ready){
-      clearTimeout(loadTimer);ready=true;voiceButton.disabled=false;recording(false);
-      voiceHint.textContent='Whisper Tiny готов · Нажмите микрофон и говорите.';
+      clearTimeout(loadTimer);ready=true;
+      if(session?.samples)sendSamples(session);
     }else if(session&&session.id===data.id){
       session.text=data.text;complete(session,'Whisper не распознал слова. Повторите фразу.');
     }
   };
   worker.postMessage({});
+}
+function sendSamples(s){
+  if(session!==s||!s.samples)return;
+  clearTimeout(s.timer);
+  s.timer=setTimeout(()=>voiceFailure('Whisper не ответил. Повторите запись.'),60000);
+  voiceHint.textContent='Распознаю речь…';
+  localStorage.setItem(BUSY_KEY,'transcribing');
+  const samples=s.samples;s.samples=null;
+  try{engine.postMessage({samples,id:s.id},[samples.buffer])}
+  catch{voiceFailure('Не удалось передать запись. Повторите попытку.')}
 }
 async function transcribe(s,blob){
   let stage='декодирование';
@@ -211,10 +266,12 @@ async function transcribe(s,blob){
     const samples=audio.getChannelData(0).slice();
     if(session!==s)return;
     if(!samples.some(x=>Math.abs(x)>.003))return complete(s,'В записи тишина. Проверьте выбранный микрофон.');
-    stage='распознавание';
-    voiceHint.textContent='Распознаю речь…';
-    localStorage.setItem(BUSY_KEY,'transcribing');
-    engine.postMessage({samples,id:s.id},[samples.buffer]);
+    s.samples=samples;
+    if(ready)sendSamples(s);
+    else{
+      clearTimeout(s.timer);
+      voiceHint.textContent='Запись получена. Подготавливаю распознавание…';
+    }
   }catch(err){
     if(session!==s)return;
     localStorage.removeItem(BUSY_KEY);
@@ -226,6 +283,7 @@ async function listenLocal(s){
     const stream=await navigator.mediaDevices.getUserMedia({audio:{noiseSuppression:false,echoCancellation:false,autoGainControl:false}});
     const release=()=>stream.getTracks().forEach(track=>track.stop());
     if(session!==s)return release();
+    if(document.hidden){release();return complete(s,'Откройте помощник и нажмите микрофон снова.')}
     s.release=release;
     const rec=new MediaRecorder(stream),chunks=[];
     rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
@@ -246,6 +304,8 @@ async function listenLocal(s){
     recording(true);
     voiceHint.textContent='Идёт запись. Нажмите микрофон ещё раз для распознавания.';
     clearTimeout(s.timer);s.timer=setTimeout(()=>stopVoice(s),20000);
+    // Start only once the recorder has the microphone, in parallel with speech.
+    preload();
   }catch(err){complete(s,'Микрофон: '+err.name+'. Проверьте разрешение на запись.')}
 }
 function stopVoice(s){
@@ -256,8 +316,8 @@ function stopVoice(s){
   try{s.stop()}catch{complete(s,'Не удалось завершить запись.')}
 }
 voiceButton.onclick=()=>{
-  if(!ready){preload();return}
   if(session)return stopVoice(session);
+  warmup?.abort();
   const s=session={text:'',stopping:false,id:++serial};
   lastAdded='';
   voiceHint.textContent='Включаю микрофон…';
@@ -265,13 +325,13 @@ voiceButton.onclick=()=>{
   listenLocal(s);
 };
 document.addEventListener('visibilitychange',()=>{
-  if(document.hidden&&session&&!session.stopping){session.text='';complete(session,'Запись прервана.')}
+  if(document.hidden)warmup?.abort();
+  if(document.hidden&&session?.stop&&!session.stopping){session.text='';complete(session,'Запись прервана.')}
 });
-window.addEventListener('pagehide',()=>{
+window.addEventListener('pagehide',event=>{
   if(session)complete(session,'Запись прервана.');
-  releaseModel();
+  if(!event.persisted||!ready||localStorage.getItem(BUSY_KEY))releaseModel();
 });
-window.addEventListener('pageshow',e=>{if(e.persisted)preload()});
 const notifyButton=$('#notify-btn'),REMINDER_KEY='my-assistant-reminders-enabled';let remindersEnabled=localStorage.getItem(REMINDER_KEY)==='true';
 function paintReminderSwitch(){notifyButton.setAttribute('aria-checked',String(remindersEnabled));notifyButton.setAttribute('aria-label',remindersEnabled?'Напоминания включены':'Напоминания выключены')}
 paintReminderSwitch();
@@ -394,10 +454,10 @@ if(pushConfig.appId){
     }catch(e){console.warn('OneSignal init:',e);oneSignalError=e&&e.message?e.message:String(e)}
   });
 }
-// Don't auto-restart a model that was running when the page crashed.
-if(localStorage.getItem(BUSY_KEY)){
-  voiceHint.textContent='Прошлая обработка прервалась. Нажмите микрофон, чтобы загрузить Whisper снова.';
-  voiceButton.setAttribute('aria-label','Загрузить Whisper Tiny');
-}else if(document.hidden){
-  document.addEventListener('visibilitychange',preload,{once:true});
-}else preload();
+voiceHint.textContent='Нажмите микрофон, скажите задачу и нажмите ещё раз.';
+if(navigator.standalone||matchMedia('(display-mode: standalone)').matches){
+  setTimeout(cacheVoiceFiles,1500);
+  document.addEventListener('visibilitychange',()=>{
+    if(!document.hidden&&!engine)setTimeout(cacheVoiceFiles,1500);
+  });
+}
