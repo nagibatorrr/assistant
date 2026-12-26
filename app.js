@@ -315,18 +315,33 @@ async function transcribe(s,blob){
     complete(s,`Whisper Tiny · ${stage}: ${String(err?.message||err).slice(0,155)}`);
   }
 }
+let micStream=null;
+async function acquireMic(){
+  if(micStream?.getAudioTracks().some(t=>t.readyState==='live'&&!t.muted))return micStream;
+  releaseMic();
+  const stream=await navigator.mediaDevices.getUserMedia({audio:{noiseSuppression:false,echoCancellation:false,autoGainControl:false}});
+  micStream=stream;
+  for(const track of stream.getAudioTracks()){
+    track.addEventListener('ended',()=>{if(micStream===stream)micStream=null},{once:true});
+    track.addEventListener('mute',()=>{if(micStream===stream&&!session){stream.getTracks().forEach(t=>t.stop());micStream=null}},{once:true});
+  }
+  return stream;
+}
+function releaseMic(){
+  const stream=micStream;micStream=null;
+  stream?.getTracks().forEach(track=>track.stop());
+}
 async function listenLocal(s){
   try{
-    const stream=await navigator.mediaDevices.getUserMedia({audio:{noiseSuppression:false,echoCancellation:false,autoGainControl:false}});
-    const release=()=>stream.getTracks().forEach(track=>track.stop());
-    if(session!==s)return release();
-    if(document.hidden){release();return complete(s,'Откройте помощник и нажмите микрофон снова.')}
-    s.release=release;
+    // Reuse one permission and stream for all recordings in this app session.
+    const stream=await acquireMic();
+    if(session!==s)return;
+    if(document.hidden)return complete(s,'Откройте помощник и нажмите микрофон снова.');
+    s.release=null;
     const rec=new MediaRecorder(stream),chunks=[];
     rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};
     rec.onerror=()=>complete(s,'Ошибка записи микрофона.');
     rec.onstop=()=>{
-      release();
       if(session!==s)return;
       recording(false);s.stopping=true;voiceButton.disabled=true;
       clearTimeout(s.timer);
@@ -368,6 +383,7 @@ document.addEventListener('visibilitychange',()=>{
 window.addEventListener('pagehide',event=>{
   warmup?.abort();
   if(session)complete(session,'Запись прервана.');
+  releaseMic();
   if(!event.persisted||!ready||localStorage.getItem(BUSY_KEY))releaseModel();
 });
 const notifyButton=$('#notify-btn'),REMINDER_KEY='my-assistant-reminders-enabled';let remindersEnabled=localStorage.getItem(REMINDER_KEY)==='true';
