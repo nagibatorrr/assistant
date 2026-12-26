@@ -20,18 +20,90 @@ function parseTask(text){
   if(/(?:^|\s)послезавтра(?=\s|$)/i.test(s)){date.setDate(date.getDate()+2);s=s.replace(/(?:^|\s)послезавтра(?=\s|$)/i,' ')}else if(/(?:^|\s)завтра(?=\s|$)/i.test(s)){date.setDate(date.getDate()+1);s=s.replace(/(?:^|\s)завтра(?=\s|$)/i,' ')}else if(/(?:^|\s)сегодня(?=\s|$)/i.test(s))s=s.replace(/(?:^|\s)сегодня(?=\s|$)/i,' ')}
  if(!relative&&!time)return {error:'Укажите время, например «в 15:00» или «через час».'};if(date<=now)return {error:'Это время уже прошло. Укажите будущее время.'};s=s.replace(/^\s*(напомни(?:ть)?|пожалуйста|мне)\s*/i,'').replace(/\s+/g,' ').trim();return {title:s||'Напоминание',at:date.toISOString()}
 }
-function conflicts(candidate,skip){const start=new Date(candidate.at).getTime(),end=start+30*60000;return tasks.filter(t=>t.id!==skip&&!t.done).filter(t=>{const a=new Date(t.at).getTime();return start<a+30*60000&&a<end})}
-function addTask(title,at){const item={id:crypto.randomUUID?crypto.randomUUID():String(Date.now()),title,at,done:false};const overlaps=conflicts(item);tasks.push(item);tasks.sort((a,b)=>new Date(a.at)-new Date(b.at));save();if(overlaps.length)show('Задача добавлена. Внимание: это время пересекается с «'+overlaps[0].title+'».');else show('Задача добавлена.');if(remindersEnabled&&new Date(item.at).getTime()>Date.now()+2000){if(!hasPushEndpoint())show('Задача добавлена. Push не настроен: укажите адрес сервера в push-config.js.',6000);else if(oneSignalReady)schedulePush(item).then(r=>{if(r.ok){save();show('Push-напоминание запланировано.',4000)}else if(r.error)show('Задача добавлена, но push не запланирован: '+r.error,6500)})}}
+const NUMBER_KEY=KEY+'-counter';
+let counter=tasks.reduce((max,t)=>Math.max(max,t.number||0),Number(localStorage.getItem(NUMBER_KEY))||0);
+function nextNumber(){
+  localStorage.setItem(NUMBER_KEY,String(++counter));
+  return counter;
+}
+if(tasks.some(t=>!t.number)){
+  for(const t of tasks)if(!t.number)t.number=nextNumber();
+  localStorage.setItem(KEY,JSON.stringify(tasks));
+}
+function saveSorted(){tasks.sort((a,b)=>Date.parse(a.at)-Date.parse(b.at));save()}
+function addTask(title,at){
+  const item={id:crypto.randomUUID(),number:nextNumber(),title,at,done:false};
+  tasks.push(item);
+  saveSorted();
+  updateReminder(item);
+  return item;
+}
+const numerals={один:1,одна:1,одну:1,два:2,две:2,три:3,четыре:4,пять:5,шесть:6,семь:7,восемь:8,девять:9,десять:10,одиннадцать:11,двенадцать:12,тринадцать:13,четырнадцать:14,пятнадцать:15,шестнадцать:16,семнадцать:17,восемнадцать:18,девятнадцать:19,двадцать:20,тридцать:30,сорок:40,пятьдесят:50,шестьдесят:60,семьдесят:70,восемьдесят:80,девяносто:90,сто:100};
+function readNumber(text){
+  if(/^\d+$/.test(text))return Number(text);
+  const parts=text.split(' ').map(word=>numerals[word]);
+  if(parts.length===1)return parts[0];
+  if(parts.length===2&&parts[0]>=20&&parts[0]<100&&parts[1]<10)return parts[0]+parts[1];
+}
+function moveTask(command){
+  const text=command.toLowerCase().replace(/ё/g,'е').replace(/[,.!?;:…]/g,' ').replace(/[№#]/g,' номер ').replace(/\s+/g,' ').trim();
+  if(!/^(?:пожалуйста )?(?:перенеси|перенести|перенесите|сдвинь|сдвинуть|передвинь|отложи) /.test(text))return null;
+  const match=text.match(/^(?:пожалуйста )?\S+ (?:мне )?(?:задачу|напоминание) (?:под )?(?:номер(?:ом)?\s*)?(.+?) (позже|позднее|вперед|раньше|назад|попозже)?\s*на (?:([а-я\d ]+?)\s*)?(секунд[уы]?|сек|минут[уы]?|мин|час(?:а|ов)?|ч|день|дня|дней)(?: (позже|позднее|вперед|раньше|назад|попозже))?$/);
+  const example={error:'Скажите: «Перенеси задачу номер три на 23 минуты позже».'};
+  if(!match)return example;
+  const [,id,before,amount,unit,after]=match;
+  const number=readNumber(id),n=amount?readNumber(amount):1;
+  const direction=before||after;
+  if(!number||!n||!direction||(before&&after))return example;
+  const task=tasks.find(t=>t.number===number);
+  if(!task)return {error:`Задача №${number} не найдена.`};
+  if(task.done)return {error:`Задача №${number} уже выполнена.`};
+  const seconds=unit.startsWith('с')?1:unit.startsWith('м')?60:unit.startsWith('ч')?3600:86400;
+  const sign=['раньше','назад'].includes(direction)?-1:1;
+  const date=new Date(Date.parse(task.at)+sign*n*seconds*1000);
+  if(!Number.isFinite(date.getTime()))return example;
+  if(date<=new Date())return {error:'Новое время уже прошло. Задача осталась без изменений.'};
+  const oldAt=task.at;
+  task.at=date.toISOString();task.notified=false;
+  const oldId=task.pushId;task.pushId=null;
+  saveSorted();
+  updateReminder(task,Date.parse(oldAt)>Date.now()?oldId:null);
+  return {task};
+}
 function render(){
  const box=$('#tasks');
  const upcoming=tasks.filter(t=>!t.done),finished=tasks.filter(t=>t.done);
  $('#count').textContent=upcoming.length?`${upcoming.length} ${plural(upcoming.length,['задача','задачи','задач'])}`:'';
  if(!tasks.length){box.innerHTML='<div class="empty">Пока задач нет.<br>Нажмите микрофон и скажите: «Позвонить через 30 секунд».</div>';return}
- const ordered=[...upcoming,...finished];box.innerHTML='';let prev='';for(const t of ordered){const d=new Date(t.at),group=dayLabel(d);if(group!==prev){const head=document.createElement('div');head.className='task-group';head.textContent=group;box.append(head);prev=group}const conflictsHere=t.done?[]:conflicts(t,t.id);if(conflictsHere.length){const warning=document.createElement('div');warning.className='conflict';warning.textContent=`Пересечение по времени: «${t.title}» совпадает с «${conflictsHere[0].title}».`;box.append(warning)}const row=document.createElement('article');row.className='task'+(t.done?' done':'');row.innerHTML=`<div class="task-time">${timeLabel(d)}</div><div class="task-main"><div class="task-title"></div><div class="task-date">${dateLabel(d)}</div></div><div class="task-actions"><button class="small-btn toggle" title="${t.done?'Вернуть':'Выполнено'}">${t.done?'↶':'✓'}</button><button class="small-btn delete" title="Удалить">×</button></div>`;row.querySelector('.task-title').textContent=t.title;row.querySelector('.toggle').onclick=()=>{if(t.done){t.done=false;t.notified=false;save();if(remindersEnabled&&new Date(t.at).getTime()>Date.now())schedulePush(t).then(r=>{if(r.ok)save()})}else{t.done=true;if(t.pushId)cancelPush(t);save()}};row.querySelector('.delete').onclick=()=>{if(t.pushId)cancelPush(t);tasks=tasks.filter(x=>x.id!==t.id);save()};box.append(row)}}
+ box.replaceChildren();let prev='';
+ for(const t of [...upcoming,...finished]){
+   const d=new Date(t.at),group=dayLabel(d);
+   if(group!==prev){const head=document.createElement('div');head.className='task-group';head.textContent=group;box.append(head);prev=group}
+   const row=document.createElement('article');row.className='task'+(t.done?' done':'');
+   row.innerHTML=`<div class="task-time"><strong>№${t.number}</strong><br>${timeLabel(d)}</div><div class="task-main"><div class="task-title"></div><div class="task-date">${dateLabel(d)}</div></div><div class="task-actions"><button class="small-btn toggle" title="${t.done?'Вернуть':'Выполнено'}">${t.done?'↶':'✓'}</button><button class="small-btn delete" title="Удалить">×</button></div>`;
+   row.querySelector('.task-title').textContent=t.title;
+   row.querySelector('.toggle').onclick=()=>{
+     t.done=!t.done;
+     if(t.done)cancelPush(t);else{t.notified=false;updateReminder(t)}
+     save();
+   };
+   row.querySelector('.delete').onclick=()=>{cancelPush(t);tasks=tasks.filter(x=>x.id!==t.id);save()};
+   box.append(row);
+ }
+}
 function plural(n,w){const x=n%10,y=n%100;return w[(x===1&&y!==11)?0:(x>=2&&x<=4&&(y<12||y>14))?1:2]}
 function show(msg,duration=3600){const el=$('#toast');el.textContent=msg;el.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>el.classList.remove('show'),duration)}
 const taskInput=$('#task-input'),voiceHint=$('#voice-hint');
-function submitTask(text){const t=(text||'').trim();if(!t){show('Введите задачу и время.');return}const p=parseTask(t);if(p.error){show(p.error);return}addTask(p.title,p.at);if(taskInput)taskInput.value='';if(voiceHint)voiceHint.textContent='Добавлено: '+p.title;}
+function submitTask(text,voice=false){
+  const move=moveTask(text.trim());
+  const p=move||parseTask(text);
+  if(p.error){voiceHint.textContent=p.error;show(p.error);return}
+  const task=move?p.task:addTask(p.title,p.at);
+  if(voice)lastAdded=text;else taskInput.value='';
+  const d=new Date(task.at);
+  voiceHint.textContent=`${move?'Перенесено':'Добавлено'}: №${task.number} · ${dayLabel(d)}, ${timeLabel(d)}`;
+  show(voiceHint.textContent);
+}
 taskInput.addEventListener('keydown',e=>{
   if(e.key!=='Enter'||e.isComposing)return;
   if(session){stopVoice(session);return}
@@ -39,22 +111,8 @@ taskInput.addEventListener('keydown',e=>{
   submitTask(taskInput.value);
 });
 taskInput.addEventListener('input',()=>{lastAdded=''});
-const SpeechRecognition=window.SpeechRecognition||window.webkitSpeechRecognition;
 const voiceButton=$('#voice-btn');
-const modeButton=$('#voice-mode');
-let localVoice=!SpeechRecognition||localStorage.getItem('voice-mode')==='whisper';
 let session=null,modelPromise=null,lastAdded='';
-function paintMode(){
-  if(modeButton)modeButton.textContent='Распознавание: '+(localVoice?'Whisper Tiny':'Safari');
-}
-paintMode();
-if(modeButton)modeButton.onclick=()=>{
-  if(!SpeechRecognition)return;
-  localVoice=!localVoice;
-  localStorage.setItem('voice-mode',localVoice?'whisper':'safari');
-  paintMode();
-  voiceHint.textContent=localVoice?'Нажмите микрофон и говорите. Первая загрузка — около 50 МБ.':'Нажмите микрофон и говорите.';
-};
 function recording(on){
   voiceButton.classList.toggle('listening',on);
   voiceButton.setAttribute('aria-pressed',String(on));
@@ -65,37 +123,10 @@ function complete(s,message){
   session=null;
   clearTimeout(s.timer);
   recording(false);
-  if(modeButton)modeButton.disabled=false;
   s.release?.();
-  if(!s.text){voiceHint.textContent=message||'Нет текста. Попробуйте другой режим под полем ввода.';return}
+  if(!s.text){voiceHint.textContent=message||'Речь не распознана. Повторите фразу.';return}
   taskInput.value=s.text;
-  const parsed=parseTask(s.text);
-  if(parsed.error){voiceHint.textContent=parsed.error;return}
-  lastAdded=s.text;
-  addTask(parsed.title,parsed.at);
-  voiceHint.textContent='Добавлено: '+parsed.title+' · '+timeLabel(new Date(parsed.at));
-}
-function listenSafari(s){
-  const rec=new SpeechRecognition();
-  rec.lang='ru-RU';rec.continuous=false;rec.interimResults=true;
-  s.release=()=>{try{rec.abort()}catch{}};
-  s.stop=()=>{
-    s.timer=setTimeout(()=>complete(s,'Safari не вернул текст. Нажмите «Распознавание: Safari» и повторите.'),5000);
-    rec.stop();
-  };
-  rec.onstart=()=>{if(session===s&&!s.stopping)voiceHint.textContent='Слушаю… Для остановки нажмите ещё раз.'};
-  rec.onresult=e=>{
-    if(session!==s)return;
-    const parts=Array.from(e.results);
-    const text=parts.map(p=>p[0]?.transcript||'').join(' ').trim();
-    if(!text)return;
-    taskInput.value=s.text=text;
-    taskInput.scrollLeft=taskInput.scrollWidth;
-    if(parts.every(p=>p.isFinal))complete(s);
-  };
-  rec.onerror=e=>complete(s,e.error==='not-allowed'?'Нет разрешения на распознавание речи.':`Safari: ${e.error}. Выберите Whisper под полем и повторите.`);
-  rec.onend=()=>complete(s,'Safari завершил запись без текста. Выберите Whisper под полем и повторите.');
-  rec.start();
+  submitTask(s.text,true);
 }
 async function loadWhisper(){
   const {pipeline,env}=await import('https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1/dist/transformers.min.js');
@@ -150,6 +181,7 @@ async function listenLocal(s){
     };
     s.stop=()=>{s.timer=setTimeout(()=>complete(s,'Не удалось завершить запись.'),5000);rec.stop()};
     rec.start();
+    recording(true);
     voiceHint.textContent='Идёт запись. Нажмите микрофон ещё раз для распознавания.';
     clearTimeout(s.timer);s.timer=setTimeout(()=>stopVoice(s),20000);
   }catch(err){complete(s,'Микрофон: '+err.name+'. Проверьте разрешение на запись.')}
@@ -164,11 +196,10 @@ function stopVoice(s){
 voiceButton.onclick=()=>{
   if(session)return stopVoice(session);
   const s=session={text:'',stopping:false};
-  lastAdded='';recording(true);
-  if(modeButton)modeButton.disabled=true;
+  lastAdded='';
   voiceHint.textContent='Включаю микрофон…';
   s.timer=setTimeout(()=>stopVoice(s),25000);
-  try{if(localVoice)listenLocal(s);else listenSafari(s)}catch(err){complete(s,'Ошибка микрофона: '+err.name)}
+  listenLocal(s);
 };
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden&&session&&!session.stopping){session.text='';complete(session,'Запись прервана.')}
@@ -214,23 +245,44 @@ if(!pushUserId){pushUserId='assistant-'+(crypto.randomUUID?crypto.randomUUID():D
 const pushConfig=window.ASSISTANT_PUSH||{};
 let oneSignal=null,oneSignalReady=false,oneSignalError='';
 function hasPushEndpoint(){return /^https:\/\//.test(pushConfig.endpoint||'')}
-async function cancelPush(task){
-  const id=task.pushId;
-  if(!id)return;
-  task.pushId=null;
-  if(!hasPushEndpoint())return;
-  try{await fetch(pushConfig.endpoint.replace(/\/$/,'')+'/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id})})}catch{}
+function cancelPush(task){
+  const id=task.pushId;task.pushId=null;
+  if(id)removePush(id).then(ok=>{if(!ok)show('Не удалось отменить старое уведомление.',6500)});
 }
+async function removePush(id){
+  try{
+    const res=await fetch(pushConfig.endpoint.replace(/\/$/,'')+'/cancel',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({id})});
+    return res.ok&&(await res.json()).ok===true;
+  }catch{return false}
+}
+async function updateReminder(task,oldId){
+  const cancelled=oldId?removePush(oldId):true;
+  const result=await schedulePush(task);
+  if(!await cancelled)show('Старый push может прийти.'+(result.error?' Новый push не запланирован.':''),7500);
+  else if(result.error)show(`№${task.number}: push не запланирован — ${result.error}`,6500);
+  else if(result.ok)show(`Push для №${task.number} запланирован на ${timeLabel(new Date(task.at))}.`);
+  else if(remindersEnabled&&!oneSignalReady&&!task.pushId)show('Задача сохранена. Жду подключения push.');
+}
+const pendingPush=new WeakMap();
 async function schedulePush(task){
-  if(!remindersEnabled||task.done||task.pushId||!hasPushEndpoint()||!oneSignalReady)return {skipped:true};
+  if(!remindersEnabled||task.done||task.pushId||!tasks.includes(task)||!hasPushEndpoint()||!oneSignalReady)return {skipped:true};
   if(new Date(task.at).getTime()<=Date.now()+2000)return {skipped:true};
+  if(pendingPush.get(task)?.at===task.at)return {skipped:true};
+  const request={at:task.at};
+  pendingPush.set(task,request);
   try{
     const res=await fetch(pushConfig.endpoint.replace(/\/$/,'')+'/schedule',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({taskId:task.id,externalId:pushUserId,title:task.title,at:task.at})});
     const data=await res.json().catch(()=>({}));
+    if(pendingPush.get(task)!==request||task.at!==request.at||task.done||!tasks.includes(task)||!remindersEnabled){
+      if(data.id&&!await removePush(data.id))show('Старый push может прийти.',6500);
+      return {skipped:true};
+    }
     if(!res.ok||!data.id)return {error:data.error||'сервер не принял задачу'};
     task.pushId=data.id;
+    save();
     return {ok:true};
   }catch{return {error:'нет связи с сервером push'}}
+  finally{if(pendingPush.get(task)===request)pendingPush.delete(task)}
 }
 let syncingPushes=false;
 async function syncPendingPushes(){
